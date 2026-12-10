@@ -1,0 +1,24 @@
+Protokoll durchlesen (was ist wichtig, was klären):
+- Zahnarzt kommt in den Kindergarten
+- Jeder Mitarbeiter hat eine feste Arbeitszeit am Kind (von dann bis dann)
+- Nach 6 Stunden muss jeder eine halbe Stunde Pause eintragen
+- Arbeitet jemand länger, darf er das aufschreiben
+- Berends hat 25 Stunden plus 2 Stunden Verfügungszeit
+- Gruppenleitung hat 4 Stungen Verfügungszeit
+- Zweitkraft hat 2,5 oder 3,5 (pro Person definiert)
+- Zeiten schreibt sich jeder selber auf
+- Kann Einkauf sein, kann Dienstbesprechung (Mittwochabend von 18 bis 19 Uhr meistens), Protokoll von 16:15 bis 17:00, Bastelangebot, Mappenerstellung (wird pro Woche aufgeschrieben und jeder sagt am Ende eines Monats seine Zeit erfüllt hat, ob Plus oder Minus)
+- Problem ist am meisten beim Aufschreiben (Manche arbeiten andere Zeiten als geregelte 8 bis 13 Uhr z.B.)
+- Ganz große Fehler bei Urlaub und Krankheit (Mitarbeiter verstehen nicht, dass sie Verfügungszeit mit einkalkulieren müssen)
+- Beschäftigte füllen ihre Zettel selber aus. Zusammenzählen der Stunden funktioniert bei vielen nicht (Sie rechnen im Kopf, machen Fehler beim Rechner; Überträge und Stunden stimmen oft nicht)
+- Die wissen nicht ob sie die zwei Wochen Sommerferien wo nicht gearbeitet wird abrechnen müssen oder nicht
+- Zettel werden im Büro aufbewahrt (Überprüft aber keine Sau)
+- Das beste an einer digitalen Lösung wäre, dass fest aufgeschrieben sind wie die Arbeitszeiten der Mitarbeiter und dass sie die anderen Zeiten frei eintragen können
+- Auf den Zetteln stehen auch Zeiten wie 6:15 bis 6:39 (Was zum Fick?) oder bis 17:30 oder 18:20 (WHAT?!)
+- Bürozeit ist von 8 bis 13 Uhr
+- Stundenschlusszeiten machen keinen Sinn (nachfragen)
+- Warum haben einige mehr Stunden zur Verfügungszeit?
+- Benutzen Stay Informed (Was auch immer das ist)
+- Würde es gut finden, wenn jeder nur seine eigenen Arbeitszeiten und wir als Leitung und Träger alles sehen können
+- Weiß nicht wie lange die Zeiten aufbewahrt werden sollen und in welcher Form der Träger sie möchte
+- 

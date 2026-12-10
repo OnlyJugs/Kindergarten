@@ -1,0 +1,23 @@
+- Registrierung (von Nutzer)
+    - Verschiedene Berechtigungen
+        - Admin kann alle Arbeitszeiten sehen
+        - Andere Nutzer können nur ihre sehen
+- Zentrale Oberfläche 
+    - Ein Button zum Einstempeln/Ausstempeln
+    - Ein Button für Pausenbeginn/Ende
+    - Ein Button für Krankheit
+- Übersicht der eigenen Arbeitszeiten (Subpage) -> an Analog angelehnt
+    - Als Kalender, wie viele Tage noch übrig
+    - inklusive Verfügungszeit
+- Übersicht des eigenen Urlaubs (Subpage) -> an Analog angelehnt
+    - Als Kalender, wie viele Tage noch übrig
+- Weiteres:
+    - Push-Benachrichtigung auf dem Gerät der Person, dass sie sich noch nicht eingetragen falls zu spät
+        - Bei der Leitung auch eine Benachrichtigung
+    - Leitung sollte bei Plänen der Arbeiter Änderungen einsehen können
+    - Versionierung der Einträge als eigene Subpage
+    - Generelle Übersicht für die Leitung
+
+
+Offene Fragen:
+- URLAUB SELBER EINTRAGEN?
