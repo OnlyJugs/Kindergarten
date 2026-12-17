@@ -1,2 +1,0 @@
-- Wenn man beim Anlegen eines Mitarbeiters etwas falsch macht, wird alles zurückgesetzt -> Sollte nicht passieren, stattdessen sollten die falschen und/oder fehlenden Angaben gehighlighted werden
-- Beim Anlegen bei der Zeitauswahl sollte es keine AM/PM Option geben, nur die vollen 24 Stunden
