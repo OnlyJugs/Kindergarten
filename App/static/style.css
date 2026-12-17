@@ -48,7 +48,7 @@ details.theme .menu small { display:block; color:var(--muted); font-weight:400; 
 nav { background:var(--nav); border-bottom:1px solid var(--line); display:flex; flex-wrap:wrap; justify-content:center; gap:.25rem; padding:.4rem .6rem; position:relative; }
 nav:has(> details.menu) { padding-left:3.6rem; padding-right:3.6rem; }   /* Platz für ⋯ rechts, Reiter bleiben mittig */
 nav a { padding:.55rem .8rem; border-radius:.5rem; text-decoration:none; color:var(--ink); font-weight:600; }
-nav a.on { background:var(--accent); color:var(--accent-ink); }
+nav a.on { background:#fff; color:#22272e; box-shadow:0 0 0 1px var(--line), 0 1px 3px rgba(0,0,0,.12); }
 main { margin:0 auto; padding:1rem clamp(.75rem, 2.5vw, 2.5rem) 3rem; font-size:.95rem; }   /* wächst mit dem Fenster */
 /* Tagesseite: Seitenleiste am rechten Fensterrand über die ganze Höhe (letzter offener Tag, dann die letzten 7 Tage);
    Inhalt und Leiste wachsen mit dem Fenster (keine feste Breite). Schmal (unter 820px): die Leiste steht darunter. */
@@ -116,7 +116,7 @@ button.primary, .btn.primary { background:var(--accent); border-color:var(--acce
 button.small, .btn.small { padding:.35rem .6rem; min-height:36px; font-weight:500; }
 button.link { border:0; background:none; color:var(--top-ink); text-decoration:underline; min-height:0; padding:0; }
 .usermenu { position:relative; }
-.usermenu summary { list-style:none; width:2.4rem; height:2.4rem; border-radius:50%; background:var(--accent); color:var(--accent-ink);
+.usermenu summary { list-style:none; width:2.4rem; height:2.4rem; border-radius:50%; background:#fff; color:#22272e;
   font-weight:700; font-size:1.1rem; display:flex; align-items:center; justify-content:center; cursor:pointer; user-select:none; }
 .usermenu summary::-webkit-details-marker { display:none; }
 .usermenu summary:focus-visible { outline:3px solid var(--top-ink); outline-offset:2px; }

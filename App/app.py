@@ -487,6 +487,23 @@ def day_problem(day):
     return None
 
 
+def team_problems(ctx):
+    """Für die Leitung: alle Probleme aller aktiven Beschäftigten – (art, tag, person, text), das Wichtigste zuerst:
+    erst was nicht stimmt (auch heute), dann vergangene Tage ohne Eintrag; jeweils der neueste Tag zuerst."""
+    today, found = ctx.today, []
+    for a in accounts(ctx.con):
+        p = db.person(ctx.con, a)
+        first = max(p.start_date, today - timedelta(days=60))
+        if first > today:
+            continue
+        for x in db.days(ctx.con, a, first, today, p):
+            why = day_problem(x)
+            if why and (why[0] == "falsch" or x.date < today):     # heute darf noch fehlen
+                found.append((why[0], x.date, a, why[1]))
+    found.sort(key=lambda f: (f[0] != "falsch", -f[1].toordinal(), f[2]["name"]))
+    return found
+
+
 def day_sidebar(ctx, u, p, d):
     """Seitenleiste der Tagesseite. Oben nach Wichtigkeit: was am angezeigten Tag nicht stimmt, was an ihm noch
     fehlt, dann der letzte vergangene Tag mit Fehler oder Lücke. Darunter die letzten 7 Tage."""
@@ -508,6 +525,16 @@ def day_sidebar(ctx, u, p, d):
         if problems:
             last, (kind, text) = problems[-1]
             top = box("side-alert", "Stimmt nicht" if kind == "falsch" else "Fehlt noch", last.date, text)
+    if ctx.user["role"] == "leitung":                    # Leitung: oben das Wichtigste aus dem ganzen Team
+        found = team_problems(ctx)
+        top = None
+        if found:
+            kind, day, a, text = found[0]
+            more = (f'<span class="muted">+ {len(found) - 1} weitere – <a href="/leitung">Übersicht</a></span>'
+                    if len(found) > 1 else "")
+            top = (f'<div class="side-alert"><small>{"Stimmt nicht" if kind == "falsch" else "Fehlt noch"}</small>'
+                   f'<b><a href="{url("/tag", d=day.isoformat(), u=ctx.uparam(a))}">{E(a["name"])}, {dstr(day)}</a></b>'
+                   f'<span>{E(text)}</span>{more}</div>')
     top = [top or '<div class="side-ok"><small>Zuletzt offen</small><b>Alles eingetragen ✓</b></div>']
     week = db.days(ctx.con, u, today - timedelta(days=6), today, p)
     rows = []

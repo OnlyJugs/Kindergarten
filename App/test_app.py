@@ -806,6 +806,22 @@ class Seitenleiste(Base):
         self.assertIn("Monatsbogen Februar 2027", c.get(f"/monat?d={d}")[2])
         self.assertIn("Monatsbogen März 2027", c.get("/monat?y=2027&m=3")[2])               # alte Links gehen weiter
 
+    def test_leitung_sieht_probleme_des_ganzen_teams(self):
+        lead, uid, today = self.client("leitung"), self.uid("zweig"), date.today()
+        d = self.last_workday("zweig")
+        self.sql("UPDATE entries SET cancelled=1 WHERE user_id=? AND day=?", uid, d.isoformat())
+        self.client("zweig").post("/eintrag/speichern", d=d.isoformat(), start="7:00", end="15:00")   # zu wenig Pause
+        for path in ("/tag", "/woche", "/monat"):
+            top = lead.get(path)[2].split('<div class="side-in">')[1].split("<hr>")[0]
+            self.assertEqual(top.count("<small>"), 1, path)                           # weiter nur ein Hinweis, rot
+            self.assertIn('class="side-alert"><small>Stimmt nicht', top, path)        # Fehler vor Lücken
+            self.assertIn(f"Zoe Zweig, ", top, path)
+            self.assertIn(f"{d.day}.{d.month}.{d.year}</a>", top, path)
+            self.assertIn(f"u={uid}", top.replace("&amp;", "&"), path)
+            self.assertIn("weitere", top, path)                                      # Demo: andere Tage sind offen
+        # Mitarbeitende sehen weiter nur sich selbst
+        self.assertNotIn("Zoe Zweig", self.client("gruen").get("/tag")[2].split('<div class="side-in">')[1].split("<hr>")[0])
+
     def test_keine_gruene_meldung(self):
         c = self.client("gruen")
         loc = c.post("/eintrag/neu", d="2027-02-01", start="15:00", end="16:00")[1]
