@@ -270,6 +270,34 @@ class Zeiterfassung(Base):
         row = self.sql("SELECT * FROM entries WHERE id=?", eid)[0]
         self.assertEqual((row["end"], row["cancelled"]), (960, 0))
 
+    def test_krankheit_urlaub_kaestchen(self):
+        c, uid, d = self.client("gruen"), self.uid("gruen"), "2027-03-15"       # Montag
+        body = c.get(f"/tag?d={d}")[2]
+        self.assertNotIn("Ganzer Tag abwesend", body)
+        self.assertNotIn("Mehrere Tage", body)
+        form = body.split('class="absence noprint">')[1].split("</form>")[0]
+        self.assertIn('name="krank"', form)
+        self.assertIn('name="urlaub"', form)
+        self.assertNotIn("entlastung", form)
+        state = lambda: [r["kind"] for r in self.sql("SELECT kind FROM absences WHERE user_id=? AND day=? AND cancelled=0", uid, d)]
+        self.assertIn("Krankheit eingetragen", c.post("/abwesenheit/tag", d=d, krank="1")[1])
+        self.assertEqual(state(), ["krank"])
+        self.assertIn('name="krank" value="1" onchange="kitaAbsence(this)" checked', c.get(f"/tag?d={d}")[2])
+        self.assertIn("Urlaub eingetragen", c.post("/abwesenheit/tag", d=d, urlaub="1")[1])     # umschalten
+        self.assertEqual(state(), ["urlaub"])
+        self.assertIn("zurückgenommen", c.post("/abwesenheit/tag", d=d)[1])                     # Haken weg
+        self.assertEqual(state(), [])
+        self.assertIn("nur Krankheit oder Urlaub", c.post("/abwesenheit/tag", d=d, krank="1", urlaub="1")[1])
+        # schon Zeiten eingetragen: Kästchen gesperrt, Server lehnt ab
+        c.post("/eintrag/neu", d=d, start="8:00", end="12:00")
+        self.assertIn("disabled", c.get(f"/tag?d={d}")[2].split('class="absence noprint">')[1].split("</form>")[0])
+        self.assertIn("schon Zeiten", c.post("/abwesenheit/tag", d=d, krank="1")[1])
+        self.assertIn("kein Arbeitstag", c.post("/abwesenheit/tag", d="2027-03-13", krank="1")[1])   # Samstag
+        self.assertEqual(self.client("zweig").post("/abwesenheit/tag", u=uid, d=d, krank="1")[0], 403)
+        log = self.sql("SELECT action FROM audit WHERE user_id=? AND day=? ORDER BY id", uid, d)
+        self.assertEqual([r["action"] for r in log][:4], ["Abwesenheit neu", "Abwesenheit storniert", "Abwesenheit neu",
+                                                         "Abwesenheit storniert"])
+
     def test_kein_dienstplan_vorschlag_mehr(self):
         c = self.client("blau")
         body = c.get("/tag?d=2027-02-08")[2]
@@ -675,10 +703,14 @@ class Seitenleiste(Base):
         d = self.last_workday("gruen")
         self.sql("UPDATE entries SET cancelled=1 WHERE user_id=? AND day>=?", uid, d.isoformat())
         self.sql("UPDATE absences SET cancelled=1 WHERE user_id=? AND day>=?", uid, d.isoformat())
+        if self.day("gruen", date.today()).workday:                         # heute hat Vorrang -> eintragen
+            c.post("/eintrag/neu", d=date.today().isoformat(), start="8:00", end="12:00")
         body = c.get("/tag")[2]
         side = body.split('<aside class="side noprint">')[1].split("</aside>")[0]
         self.assertIn(f"{d.day}.{d.month}.{d.year}", side.split("<hr>")[0])         # oben: der letzte offene Tag
         self.assertIn("Nichts eingetragen", side)
+        self.assertEqual(side.split("<hr>")[0].count("<small>"), 1)                 # oben nur ein Hinweis …
+        self.assertIn('class="side-alert"', side.split("<hr>")[0])                  # … immer rot
         self.assertEqual(side.split("<hr>")[1].count("<li"), 7)
         self.assertIn("Heute", side)
         self.assertNotIn("ist noch nichts eingetragen", body)                       # kein gelber Hinweis mehr
@@ -694,25 +726,46 @@ class Seitenleiste(Base):
             if self.day("gruen", day).open:
                 self.sql("INSERT INTO absences(user_id, day, kind) VALUES(?,?,'urlaub')", uid, day.isoformat())
         side = c.get("/tag")[2].split('<div class="side-in">')[1].split("<hr>")[0]
-        if self.day("gruen", date.today()).workday:                        # heute fehlt noch etwas -> gelb, oben
-            self.assertIn("Fehlt noch", side)
-            c.post("/eintrag/neu", d=date.today().isoformat(), start="8:00", end="12:00")
         self.assertIn("Alles eingetragen", c.get("/tag")[2])
 
     def test_reihenfolge_oben(self):
-        """Oben: 1. stimmt nicht (angezeigter Tag), 2. fehlt noch (angezeigter Tag), 3. letzter vergangener Tag."""
+        """Oben genau ein roter Hinweis: 1. stimmt nicht (angezeigter Tag), 2. fehlt noch (angezeigter Tag),
+        3. letzter vergangener Tag."""
         c, d = self.client("zweig"), self.last_workday("zweig")
         self.sql("UPDATE entries SET cancelled=1 WHERE user_id=? AND day=?", self.uid("zweig"), d.isoformat())
         c.post("/eintrag/neu", d=d.isoformat(), start="7:00", end="15:00")          # 8 Stunden ohne Pause
         today = date.today().isoformat()
         side = c.get("/tag")[2].split('<div class="side-in">')[1].split("<hr>")[0]
         heads = [h.split("</small>")[0] for h in side.split("<small>")[1:]]
+        self.assertEqual(len(heads), 1)
         if self.day("zweig", date.today()).workday:
             self.assertEqual(heads[0], "Fehlt noch")
-        self.assertIn(f"{d.day}.{d.month}.{d.year}", side.split("<small>Zuletzt offen")[1])
+            c.post("/eintrag/neu", d=today, start="8:00", end="12:00")
+            side = c.get("/tag")[2].split('<div class="side-in">')[1].split("<hr>")[0]
+        self.assertIn("<small>Stimmt nicht</small>", side)                          # vergangener Fehler, rot
+        self.assertIn(f"{d.day}.{d.month}.{d.year}", side)
         side = c.get(f"/tag?d={d.isoformat()}")[2].split('<div class="side-in">')[1].split("<hr>")[0]
         self.assertEqual(side.split("<small>")[1].split("</small>")[0], "Stimmt nicht")
         self.assertNotIn(today, side.split("<small>Stimmt nicht")[1].split("</div>")[0])
+
+    def test_automatisch_speichern(self):
+        c, uid, d = self.client("gruen"), self.uid("gruen"), "2027-02-02"
+        body = c.get(f"/tag?d={d}")[2]
+        form = body.split('<form id="form"')[1].split("</form>")[0]
+        self.assertIn('oninput="kitaAutosave(this)"', form)
+        self.assertNotIn('<button class="primary">Eintragen</button></div>', form.replace("<noscript>", "§").split("§")[0])
+        loc = c.post("/eintrag/neu", d=d, start="8:00", end="16:30")[1]               # danach im Ändern-Modus
+        rid = self.sql("SELECT max(id) AS i FROM entries WHERE user_id=?", uid)[0]["i"]
+        self.assertIn(f"edit={rid}", loc)
+        self.assertIn('action="/eintrag/aendern"', c.get(loc)[2])
+        c.post("/eintrag/aendern", d=d, id=rid, start="8:00", end="16:30", pause1_start="12:00", pause1_end="12:30")
+        c.post("/eintrag/aendern", d=d, id=rid, start="8:00", end="16:30", pause1_start="12:00", pause1_end="12:30")
+        self.assertEqual(self.sql("SELECT pauses FROM entries WHERE id=?", rid)[0]["pauses"], "720-750")
+        log = [r["action"] for r in self.sql("SELECT action FROM audit WHERE user_id=? AND day=?", uid, d)]
+        self.assertEqual(log, ["Eintrag neu", "Eintrag geändert"])                     # gleiche Werte: kein Protokoll
+        pause = c.get(loc)[2].split('class="grid pause-row"')[1]
+        self.assertIn("Pause Beginn", pause)
+        self.assertIn("Pause Ende", pause)
 
     def test_keine_gruene_meldung(self):
         c = self.client("gruen")

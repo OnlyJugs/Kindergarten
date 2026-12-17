@@ -159,7 +159,7 @@ class Austritt(Base):
         self.assertIn("Kim Kurz, 02.11.2026", page)
         self.assertNotIn("Arbeitszeit zugleich", self.client("traeger").get("/leitung")[2])
         day = self.client("leitung").get(f"/tag?u={uid}&d=2026-11-02")[2]
-        self.assertIn("Zurücknehmen", day)                                # beides lässt sich auflösen
+        self.assertIn('name="urlaub" value="1" onchange="kitaAbsence(this)" checked', day)                                # beides lässt sich auflösen
         self.assertIn("Stornieren", day)
         self.sql("UPDATE absences SET cancelled=1 WHERE user_id=? AND day='2026-11-02'", uid)
         self.assertNotIn("Arbeitszeit zugleich", self.client("leitung").get("/leitung")[2])

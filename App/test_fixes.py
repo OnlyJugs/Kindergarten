@@ -86,7 +86,7 @@ class Ablauf(Base):
         self.assertEqual((day.work, day.diff), (0, 0))
         body = c.get(f"/tag?d={d}")[2]
         self.assertNotIn("/eintrag/neu", body)                            # kein Formular „Zeit eintragen“
-        self.assertIn("Zurücknehmen", body)
+        self.assertIn('name="urlaub" value="1" onchange="kitaAbsence(this)" checked', body)
 
     def test_vor_beginn_und_nach_ende_der_erfassung(self):
         c = self.client("gruen")                                          # Erfassung ab 1.10.2026

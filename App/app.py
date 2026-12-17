@@ -254,6 +254,37 @@ function kitaPrint(name) {
 document.addEventListener("click", function (e) {
   document.querySelectorAll(KITA_MENUS).forEach(function (m) { if (!m.contains(e.target)) m.open = false; });
 });
+function kitaAbsence(box) {     // Tagesseite: Krankheit/Urlaub – nur eins ankreuzbar, speichert sofort
+  if (box.checked) box.form.querySelectorAll("input[type=checkbox]").forEach(function (b) { if (b !== box) b.checked = false; });
+  box.form.submit();
+}
+var kitaTimer;
+function kitaAutosave(form) {   // Tagesseite: speichert, sobald alle Zeiten gültig sind und 0,5 s nicht getippt wurde
+  clearTimeout(kitaTimer);
+  kitaTimer = setTimeout(function () {
+    var ok = /^\s*(([01]?[0-9]|2[0-3])[:.][0-5][0-9]|24[:.]00)\s*$/, fields = form.querySelectorAll("input[name$=start], input[name$=end]");
+    for (var i = 0; i < fields.length; i++) {
+      var f = fields[i], v = f.value.trim(), pause = f.name.indexOf("pause") === 0;
+      var other = pause ? form.querySelector("[name=" + f.name.replace(/(start|end)$/, function (x) { return x === "start" ? "end" : "start"; }) + "]") : null;
+      if (pause && !v && other && !other.value.trim()) continue;      // leere Pausenzeile stört nicht
+      if (!ok.test(v)) return;
+    }
+    var a = document.activeElement;
+    if (a && a.form === form && a.name) sessionStorage.setItem("kitaFocus", a.name);
+    form.querySelector(".saving").textContent = "Speichert …";
+    form.submit();
+  }, 500);
+}
+function kitaRemovePause(btn) {
+  var form = btn.form;
+  btn.closest(".pause-row").remove();
+  kitaAutosave(form);
+}
+(function () {                  // nach dem automatischen Speichern im selben Feld weitertippen
+  var name = sessionStorage.getItem("kitaFocus"), f = name && document.querySelector("#form [name='" + name + "']");
+  sessionStorage.removeItem("kitaFocus");
+  if (f) { f.focus(); f.setSelectionRange(f.value.length, f.value.length); }
+})();
 function kitaAddPause() {      // Tagesseite: weitere Pausenzeile aus der Vorlage anhängen
   var list = document.getElementById("pauses"), n = +list.dataset.next;
   list.insertAdjacentHTML("beforeend", document.getElementById("pause-row").innerHTML.replace(/__N__/g, n));
@@ -442,20 +473,20 @@ def day_sidebar(ctx, u, p, d):
     box = lambda cls, head, day, text: (f'<div class="{cls}"><small>{head}</small><b>{link(day, dstr(day))}</b>'
                                         f'<span>{E(text)}</span></div>')
     viewed = db.days(ctx.con, u, d, d, p)[0]
-    top = []
+    top = None                                            # oben steht höchstens ein Hinweis, immer rot
     if viewed.pause:                                      # 1. stimmt nicht (angezeigter Tag)
-        top.append(box("side-alert", "Stimmt nicht", d, day_problem(viewed)[1]))
-    if viewed.open and d <= today:                        # 2. fehlt noch (angezeigter Tag)
-        top.append(box("side-warn", "Fehlt noch", d, "Noch nichts eingetragen"))
-    first = max(p.start_date, today - timedelta(days=60))
-    past = db.days(ctx.con, u, first, today - timedelta(days=1), p) if first < today else []
-    problems = [(x, day_problem(x)) for x in past if x.date != d]
-    problems = [(x, why) for x, why in problems if why]
-    if problems:                                          # 3. letzter vergangener Tag mit Fehler oder Lücke
-        last, (kind, text) = problems[-1]
-        top.append(box("side-alert" if kind == "falsch" else "side-warn", "Zuletzt offen", last.date, text))
-    if not top:
-        top.append('<div class="side-ok"><small>Zuletzt offen</small><b>Alles eingetragen ✓</b></div>')
+        top = box("side-alert", "Stimmt nicht", d, day_problem(viewed)[1])
+    elif viewed.open and d <= today:                      # 2. fehlt noch (angezeigter Tag)
+        top = box("side-alert", "Fehlt noch", d, "Noch nichts eingetragen")
+    else:                                                 # 3. letzter vergangener Tag mit Fehler oder Lücke
+        first = max(p.start_date, today - timedelta(days=60))
+        past = db.days(ctx.con, u, first, today - timedelta(days=1), p) if first < today else []
+        problems = [(x, day_problem(x)) for x in past if x.date != d]
+        problems = [(x, why) for x, why in problems if why]
+        if problems:
+            last, (kind, text) = problems[-1]
+            top = box("side-alert", "Stimmt nicht" if kind == "falsch" else "Fehlt noch", last.date, text)
+    top = [top or '<div class="side-ok"><small>Zuletzt offen</small><b>Alles eingetragen ✓</b></div>']
     week = db.days(ctx.con, u, today - timedelta(days=6), today, p)
     rows = []
     for x in week:
@@ -510,7 +541,8 @@ def view_day(ctx):
         out.append(f'<div class="hint"><b>{calc.CLOSURES[closure["kind"]]}:</b> {E(closure["name"])}{credit}</div>')
     if absence:
         undo = (f'<form class="inline" method="post" action="/abwesenheit/storno">{hid}'
-                f'<input type="hidden" name="id" value="{absence["id"]}"><button class="small">Zurücknehmen</button></form>') if write else ""
+                f'<input type="hidden" name="id" value="{absence["id"]}"><button class="small">Zurücknehmen</button></form>'
+                ) if write and absence["kind"] not in DAY_ABSENCES else ""
         out.append(f'<div class="hint"><b>{calc.ABSENCES[absence["kind"]]}</b> – Gutschrift {fmt(day.credit)} '
                    f'(Tagessoll inkl. Verfügungszeit) {undo}</div>')
     if not day.workday and not rows and not blocked:
@@ -539,13 +571,9 @@ def view_day(ctx):
 
     if can_add:
         out.append(entry_form(ctx, u, d, edit, hid, up))
-        if day.workday and not closure and not edit:
-            btns = "".join(f'<button name="kind" value="{k}">{v}</button>' for k, v in calc.ABSENCES.items())
-            out.append(f'<form method="post" action="/abwesenheit/setzen" class="noprint" style="margin-top:1.2rem"><h2>Ganzer Tag abwesend</h2>{hid}'
-                       f'<label style="max-width:20rem">Mehrere Tage? Bis einschließlich (sonst leer lassen) '
-                       f'<input type="date" name="to" min="{d.isoformat()}"></label><div class="row">{btns}</div>'
-                       f'<p class="muted">Jeder Arbeitstag wird automatisch mit dem Tagessoll ({fmt(day.soll)}) gutgeschrieben.</p></form>')
 
+    if write and not blocked and day.workday and not closure and not edit:
+        out.append(absence_boxes(hid, absence, any(not r["cancelled"] for r in rows)))
     gone = [r for r in rows if r["cancelled"]]
     if gone:
         out.append('<details class="noprint"><summary>Stornierte Einträge (' + str(len(gone)) + ')</summary><ul class="blocks">')
@@ -564,9 +592,9 @@ def back(ctx, u, d, **kw):
 
 def pause_row(n, a="", b="", wrong=()):
     mark = lambda k: ' class="bad"' if k in wrong else ""
-    return (f'<div class="pause-row"><label>Pause von {time_input(f"pause{n}_start", a, extra=mark(f"pause{n}_start"), placeholder="12:00")}</label>'
-            f'<label>bis {time_input(f"pause{n}_end", b, extra=mark(f"pause{n}_end"), placeholder="12:30")}</label>'
-            f'<button type="button" class="small" onclick="this.closest(\'.pause-row\').remove()" aria-label="Pause entfernen">Entfernen</button></div>')
+    return (f'<div class="grid pause-row"><label>Pause Beginn {time_input(f"pause{n}_start", a, extra=mark(f"pause{n}_start"), placeholder="12:00")}</label>'
+            f'<label>Pause Ende {time_input(f"pause{n}_end", b, extra=mark(f"pause{n}_end"), placeholder="12:30")}</label>'
+            f'<button type="button" class="rm" onclick="kitaRemovePause(this)" title="Pause entfernen" aria-label="Pause entfernen">×</button></div>')
 
 
 def entry_form(ctx, u, d, edit, hid, up):
@@ -574,9 +602,9 @@ def entry_form(ctx, u, d, edit, hid, up):
     if edit:
         s, e = clock(edit["start"]), clock(edit["end"])
         pauses = [(clock(a), clock(b)) for a, b in calc.pauses_from_text(edit["pauses"])]
-        head, action, label = "Eintrag ändern", "/eintrag/aendern", "Änderung speichern"
+        head, action, label = "Eintrag ändern", "/eintrag/aendern", "Speichern"
         extra = (f'<input type="hidden" name="id" value="{edit["id"]}">',
-                 f'<a class="btn" href="{url("/tag", d=d.isoformat(), u=up)}">Abbrechen</a>')
+                 f'<a class="btn small" href="{url("/tag", d=d.isoformat(), u=up)}">Fertig</a>')
     else:
         s, e, pauses = "", "", []
         head, action, label, extra = "Arbeitszeit eintragen", "/eintrag/neu", "Eintragen", ("", "")
@@ -586,13 +614,14 @@ def entry_form(ctx, u, d, edit, hid, up):
     wrong = ctx.q.get("bad", "").split(",")
     mark = lambda k: ' class="bad"' if k in wrong else ""
     rows = "".join(pause_row(i, a, b, wrong) for i, (a, b) in enumerate(pauses, 1))
-    return f"""<form id="form" class="noprint" method="post" action="{action}"><h2>{head}</h2>{hid}{extra[0]}
+    return f"""<form id="form" class="noprint entry" method="post" action="{action}" oninput="kitaAutosave(this)"><h2>{head}</h2>{hid}{extra[0]}
 <div class="grid"><label>Beginn {time_input("start", s, required=True, extra=mark("start"))}</label>
 <label>Ende {time_input("end", e, required=True, extra=mark("end"), placeholder="16:30")}</label></div>
 <div id="pauses" class="pauses" data-next="{len(pauses) + 1}">{rows}</div>
 <template id="pause-row">{pause_row("__N__")}</template>
-<button type="button" class="small" onclick="kitaAddPause()">+ Pause hinzufügen</button>
-<div class="row" style="margin-top:.9rem"><button class="primary">{label}</button>{extra[1]}</div></form>"""
+<div class="row"><button type="button" class="small" onclick="kitaAddPause()">+ Pause hinzufügen</button>{extra[1]}
+<span class="muted saving" aria-live="polite">Wird automatisch gespeichert</span>
+<noscript><button class="primary">{label}</button></noscript></div></form>"""
 
 
 def read_entry(ctx, u, d, skip_id=None):
@@ -668,7 +697,8 @@ def entry_new(ctx):
     u, d = ctx.target(), ctx.day()
     ctx.need_write(u)
     insert_entry(ctx, u, d, *read_entry(ctx, u, d))
-    back(ctx, u, d, msg="Gespeichert")
+    new_id = ctx.con.execute("SELECT max(id) FROM entries WHERE user_id=?", (u["id"],)).fetchone()[0]
+    raise Redirect(url("/tag", d=d.isoformat(), u=ctx.uparam(u), edit=new_id, msg="Gespeichert") + "#form")
 
 
 def get_entry(ctx, u):
@@ -685,10 +715,13 @@ def entry_edit(ctx):
     r = get_entry(ctx, u)
     d = date.fromisoformat(r["day"])
     s, e, pauses = read_entry(ctx, u, d, r["id"])
+    stay = url("/tag", d=d.isoformat(), u=ctx.uparam(u), edit=r["id"], msg="Änderung gespeichert") + "#form"
+    if (s, e, pauses) == (r["start"], r["end"], r["pauses"] or ""):
+        raise Redirect(stay)                              # nichts geändert: nichts protokollieren
     ctx.con.execute("UPDATE entries SET start=?, end=?, pauses=? WHERE id=?", (s, e, pauses, r["id"]))
     db.log(ctx.con, ctx.user["id"], u["id"], d, "Eintrag geändert",
            db.describe(r["start"], r["end"], r["pauses"]), db.describe(s, e, pauses))
-    back(ctx, u, d, msg="Änderung gespeichert")
+    raise Redirect(stay)
 
 
 def entry_cancel(ctx):
@@ -749,6 +782,49 @@ def absence_set(ctx):
     if skipped:
         msg += " · übersprungen (schon etwas eingetragen): " + ", ".join(f"{x.day}.{x.month}." for x in skipped)
     back(ctx, u, d, msg=msg)
+
+
+DAY_ABSENCES = ("krank", "urlaub")      # als Kästchen auf der Tagesseite
+
+
+def absence_boxes(hid, absence, has_times):
+    """Krankheit / Urlaub für diesen Tag als Kästchen; ein Klick speichert sofort."""
+    cur = absence["kind"] if absence else None
+    off = ' disabled title="An diesem Tag sind schon Zeiten eingetragen"' if has_times and not cur else ""
+    boxes = "".join(f'<label class="check"><input type="checkbox" name="{k}" value="1" onchange="kitaAbsence(this)"'
+                    f'{" checked" if cur == k else ""}{off}> {calc.ABSENCES[k]}</label>' for k in DAY_ABSENCES)
+    note = '<span class="muted">Erst die Zeiten stornieren</span>' if off else ""
+    return (f'<form method="post" action="/abwesenheit/tag" class="absence noprint">{hid}{boxes}{note}'
+            '<noscript><button class="small">Speichern</button></noscript></form>')
+
+
+def absence_day(ctx):
+    """Kästchen Krankheit/Urlaub: angekreuzt = für diesen Tag eintragen, leer = zurücknehmen."""
+    u, d = ctx.target(), ctx.day()
+    ctx.need_write(u)
+    con = ctx.con
+    want = [k for k in DAY_ABSENCES if ctx.form.get(k)]
+    if len(want) > 1:
+        back(ctx, u, d, err="Bitte nur Krankheit oder Urlaub ankreuzen")
+    want = want[0] if want else None
+    cur = active_absence(ctx, u, d)
+    if (cur["kind"] if cur else None) == want:
+        back(ctx, u, d)
+    if want:
+        p = db.person(con, u)
+        if not p.is_workday(d):
+            back(ctx, u, d, err=outside(p, d) or "Das ist kein Arbeitstag laut Dienstplan")
+        if con.execute("SELECT 1 FROM closures WHERE day=?", (d.isoformat(),)).fetchone():
+            back(ctx, u, d, err="Das ist ein Feiertag oder Schließtag – der Tag wird schon gutgeschrieben")
+        if con.execute("SELECT 1 FROM entries WHERE user_id=? AND day=? AND cancelled=0", (u["id"], d.isoformat())).fetchone():
+            back(ctx, u, d, err="Für diesen Tag sind schon Zeiten eingetragen. Bitte zuerst stornieren.")
+    if cur:
+        con.execute("UPDATE absences SET cancelled=1 WHERE id=?", (cur["id"],))
+        db.log(con, ctx.user["id"], u["id"], d, "Abwesenheit storniert", calc.ABSENCES[cur["kind"]], "storniert")
+    if want:
+        con.execute("INSERT INTO absences(user_id,day,kind) VALUES(?,?,?)", (u["id"], d.isoformat(), want))
+        db.log(con, ctx.user["id"], u["id"], d, "Abwesenheit neu", "", calc.ABSENCES[want])
+    back(ctx, u, d, msg=f"{calc.ABSENCES[want]} eingetragen" if want else "Abwesenheit zurückgenommen")
 
 
 def absence_cancel(ctx):
@@ -1726,7 +1802,7 @@ ROUTES = {
     ("GET", "/passwort"): password_form, ("POST", "/passwort"): password_save,
     ("GET", "/tag"): view_day, ("GET", "/woche"): view_week, ("GET", "/monat"): view_month,
     ("POST", "/eintrag/neu"): entry_new, ("POST", "/eintrag/aendern"): entry_edit, ("POST", "/eintrag/storno"): entry_cancel,
-    ("POST", "/abwesenheit/setzen"): absence_set, ("POST", "/abwesenheit/storno"): absence_cancel,
+    ("POST", "/abwesenheit/setzen"): absence_set, ("POST", "/abwesenheit/tag"): absence_day, ("POST", "/abwesenheit/storno"): absence_cancel,
     ("GET", "/leitung"): view_overview, ("GET", "/protokoll"): view_audit, ("GET", "/export"): view_export,
     ("GET", "/export/zeiten.csv"): export_entries, ("GET", "/export/salden.csv"): export_balances,
     ("GET", "/mitarbeitende"): view_people, ("GET", "/mitarbeitende/bearbeiten"): view_person_form,
