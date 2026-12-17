@@ -290,10 +290,13 @@ class Zeiterfassung(Base):
         self.assertIn("zurückgenommen", c.post("/abwesenheit/tag", d=d)[1])                     # Haken weg
         self.assertEqual(state(), [])
         self.assertIn("nur Krankheit oder Urlaub", c.post("/abwesenheit/tag", d=d, krank="1", urlaub="1")[1])
-        # schon Zeiten eingetragen: Kästchen gesperrt, Server lehnt ab
-        c.post("/eintrag/neu", d=d, start="8:00", end="12:00")
-        self.assertIn("disabled", c.get(f"/tag?d={d}")[2].split('class="absence noprint">')[1].split("</form>")[0])
-        self.assertIn("schon Zeiten", c.post("/abwesenheit/tag", d=d, krank="1")[1])
+        # schon Zeiten eingetragen: ankreuzen leert sie
+        c.post("/eintrag/speichern", d=d, start="8:00", end="12:00")
+        self.assertNotIn("disabled", c.get(f"/tag?d={d}")[2].split('class="absence noprint">')[1].split("</form>")[0])
+        self.assertIn("Krankheit eingetragen", c.post("/abwesenheit/tag", d=d, krank="1")[1])
+        self.assertEqual(self.sql("SELECT COUNT(*) n FROM entries WHERE user_id=? AND day=? AND cancelled=0", uid, d)[0]["n"], 0)
+        self.assertEqual(state(), ["krank"])
+        c.post("/abwesenheit/tag", d=d)
         self.assertIn("kein Arbeitstag", c.post("/abwesenheit/tag", d="2027-03-13", krank="1")[1])   # Samstag
         self.assertEqual(self.client("zweig").post("/abwesenheit/tag", u=uid, d=d, krank="1")[0], 403)
         log = self.sql("SELECT action FROM audit WHERE user_id=? AND day=? ORDER BY id", uid, d)

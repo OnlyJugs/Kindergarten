@@ -557,7 +557,7 @@ def view_day(ctx):
         out.append(f'<p class="times"><b>{fmt(s)}–{fmt(e)}</b> <span class="muted">'
                    f'{"Pause " + pauses_text(ps) if ps else "ohne Pause"}</span></p>')
     if write and not blocked and day.workday and not closure:
-        out.append(absence_boxes(hid, absence, bool(active)))
+        out.append(absence_boxes(hid, absence))
     out.append("</div>")
     return page(ctx, "Tag", "".join(out), "/tag", aside=day_sidebar(ctx, u, p, d), print_name=f"Tag {d.isoformat()} {u['name']}")
 
@@ -795,14 +795,12 @@ def absence_set(ctx):
 DAY_ABSENCES = ("krank", "urlaub")      # als Kästchen auf der Tagesseite
 
 
-def absence_boxes(hid, absence, has_times):
-    """Krankheit / Urlaub für diesen Tag als Kästchen; ein Klick speichert sofort."""
+def absence_boxes(hid, absence):
+    """Krankheit / Urlaub für diesen Tag als Kästchen; ein Klick speichert sofort (und leert die Zeiten des Tages)."""
     cur = absence["kind"] if absence else None
-    off = ' disabled title="An diesem Tag sind schon Zeiten eingetragen"' if has_times and not cur else ""
     boxes = "".join(f'<label class="check"><input type="checkbox" name="{k}" value="1" onchange="kitaAbsence(this)"'
-                    f'{" checked" if cur == k else ""}{off}> {calc.ABSENCES[k]}</label>' for k in DAY_ABSENCES)
-    note = '<span class="muted">Erst Beginn und Ende leeren</span>' if off else ""
-    return (f'<form method="post" action="/abwesenheit/tag" class="absence noprint">{hid}{boxes}{note}'
+                    f'{" checked" if cur == k else ""}> {calc.ABSENCES[k]}</label>' for k in DAY_ABSENCES)
+    return (f'<form method="post" action="/abwesenheit/tag" class="absence noprint">{hid}{boxes}'
             '<noscript><button class="small">Speichern</button></noscript></form>')
 
 
@@ -824,8 +822,9 @@ def absence_day(ctx):
             back(ctx, u, d, err=outside(p, d) or "Das ist kein Arbeitstag laut Dienstplan")
         if con.execute("SELECT 1 FROM closures WHERE day=?", (d.isoformat(),)).fetchone():
             back(ctx, u, d, err="Das ist ein Feiertag oder Schließtag – der Tag wird schon gutgeschrieben")
-        if con.execute("SELECT 1 FROM entries WHERE user_id=? AND day=? AND cancelled=0", (u["id"], d.isoformat())).fetchone():
-            back(ctx, u, d, err="Für diesen Tag sind schon Zeiten eingetragen. Bitte zuerst stornieren.")
+        for r in con.execute("SELECT * FROM entries WHERE user_id=? AND day=? AND cancelled=0", (u["id"], d.isoformat())):
+            con.execute("UPDATE entries SET cancelled=1 WHERE id=?", (r["id"],))     # Zeiten des Tages leeren
+            db.log(con, ctx.user["id"], u["id"], d, "Eintrag storniert", db.describe(r["start"], r["end"], r["pauses"]), "")
     if cur:
         con.execute("UPDATE absences SET cancelled=1 WHERE id=?", (cur["id"],))
         db.log(con, ctx.user["id"], u["id"], d, "Abwesenheit storniert", calc.ABSENCES[cur["kind"]], "storniert")
