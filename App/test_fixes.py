@@ -81,42 +81,12 @@ class Ablauf(Base):
         c, d = self.client("gruen"), "2027-03-08"
         self.assertIn("Urlaub eingetragen", c.post("/abwesenheit/setzen", d=d, kind="urlaub")[1])
         self.assertIn("Urlaub eingetragen. Bitte zuerst zurücknehmen",
-                      c.post("/eintrag/neu", d=d, kind="kern", start="7:30", end="13:30")[1])
-        self.assertIn("err=", c.post("/kern/bestaetigen", d=d)[1])
+                      c.post("/eintrag/neu", d=d, start="7:30", end="13:30")[1])
         day = self.day("gruen", date(2027, 3, 8))
-        self.assertEqual((day.kern, day.diff), (0, 0))
+        self.assertEqual((day.work, day.diff), (0, 0))
         body = c.get(f"/tag?d={d}")[2]
         self.assertNotIn("/eintrag/neu", body)                            # kein Formular „Zeit eintragen“
         self.assertIn("Zurücknehmen", body)
-
-    def test_stempel_und_abwesenheit(self):
-        c, uid, today = self.client("zweig"), self.uid("zweig"), date.today()
-        con = db.connect()
-        workday = db.person(con, self.sql("SELECT * FROM users WHERE id=?", uid)[0]).is_workday(today)
-        con.close()
-        if not workday:
-            self.skipTest("heute kein Arbeitstag")
-        with mock.patch.object(app, "now_minutes", return_value=8 * H):
-            self.assertIn("Eingestempelt", c.post("/stempel/ein", kind="kern")[1])
-        # eingestempelt -> keine Abwesenheit für heute
-        self.assertIn("eingestempelt", c.post("/abwesenheit/setzen", d=today, kind="krank")[1])
-        # Abwesenheit steht schon (z. B. von der Leitung eingetragen) -> Ausstempeln erzeugt keinen Eintrag
-        self.sql("INSERT INTO absences(user_id,day,kind) VALUES(?,?,'krank')", uid, today.isoformat())
-        with mock.patch.object(app, "now_minutes", return_value=10 * H):
-            self.assertIn("Krankheit eingetragen", c.post("/stempel/aus")[1])
-        self.assertEqual(self.sql("SELECT COUNT(*) n FROM entries WHERE user_id=? AND day=? AND cancelled=0",
-                                  uid, today.isoformat())[0]["n"], 0)
-        # Erinnerung: wer eingestempelt ist, dem fehlt heute nichts
-        self.sql("DELETE FROM absences WHERE user_id=? AND day=?", uid, today.isoformat())
-        con = db.connect()
-        self.sql("UPDATE users SET email='zoe@kita.example' WHERE id=?", uid)
-        with_stamp = [m for m in jobs.reminder_messages(con, today) if m[0] == "zoe@kita.example"]
-        self.sql("DELETE FROM stamps WHERE user_id=?", uid)
-        without = [m for m in jobs.reminder_messages(con, today) if m[0] == "zoe@kita.example"]
-        con.close()
-        mark = f"{today.day}.{today.month}.{today.year}"
-        self.assertTrue(without and mark in without[0][2])
-        self.assertFalse(with_stamp and mark in with_stamp[0][2])
 
     def test_vor_beginn_und_nach_ende_der_erfassung(self):
         c = self.client("gruen")                                          # Erfassung ab 1.10.2026
@@ -195,9 +165,10 @@ class Ablauf(Base):
             self.assertNotIn('type="time"', body, path)
             self.assertIn("24 Stunden", body, path)
         c = self.client("gruen")
-        self.assertIn("Gespeichert", c.post("/eintrag/neu", d="2027-03-10", kind="vz", start="16.15", end="17")[1])
-        self.assertEqual(self.day("gruen", date(2027, 3, 10)).vz, 45)
-        self.assertIn("err=", c.post("/eintrag/neu", d="2027-03-10", kind="vz", start="4 PM", end="5 PM")[1])
+        self.assertIn("Gespeichert", c.post("/eintrag/neu", d="2027-03-10", start="16.15", end="17")[1])
+        self.assertEqual(self.day("gruen", date(2027, 3, 10)).work, 45)
+        self.assertIn("err=", c.post("/eintrag/neu", d="2027-03-10", start="4 PM", end="5 PM")[1])
+        self.assertIn("err=", c.post("/eintrag/neu", d="2027-03-11", start="8", end="12", pause1_start="10 AM", pause1_end="10.30")[1])
 
     def test_stichtag_verschieben(self):
         lead, uid = self.client("leitung"), self.uid("zweig")
@@ -249,8 +220,8 @@ class Ablauf(Base):
         c = self.client("blau")
         self.assertIn("kein Arbeitstag", c.post("/abwesenheit/setzen", d="2027-03-13", to="2027-03-14", kind="urlaub")[1])
         status, loc, _ = c.post("/passwort", old=PW, new="blau-neu-12", new2="blau-neu-12")
-        self.assertTrue(loc.startswith("/passwort?msg="))
-        self.assertIn("Das Passwort wurde geändert", c.get(again(loc))[2])           # Meldung wird wirklich gezeigt
+        self.assertTrue(loc.startswith("/einstellungen?msg="))
+        self.assertNotIn("Das Passwort wurde geändert", c.get(again(loc))[2])        # grüne Erfolgsmeldungen gibt es nicht mehr
         self.assertNotIn("kita1234", Client(self.port).get("/login")[2])                         # Beispiel-Hinweis ist aus
         lead = self.client("leitung")
         body = lead.get(f"/tag?u={self.uid('gruen')}")[2]
@@ -392,15 +363,18 @@ class Schutz(Base):
 
     def test_csv_export(self):
         c, lead = self.client("gruen"), self.client("leitung")
-        c.post("/eintrag/neu", d="2027-06-01", kind="vz", start="15:00", end="16:00", note="=HYPERLINK(\"http://boese\")")
-        c.post("/eintrag/neu", d="2027-06-01", kind="kern", start="7:00", end="13:00")
-        c.post("/eintrag/neu", d="2027-06-01", kind="vz", start="10:00", end="10:00")           # ungültig, wird nicht gespeichert
-        c.post("/eintrag/neu", d="2027-06-01", kind="mehr", start="18:00", end="19:00", note="+49 Anruf")
+        c.post("/eintrag/neu", d="2027-06-01", start="15:00", end="16:00")
+        c.post("/eintrag/neu", d="2027-06-01", start="7:00", end="13:30", pause1_start="10:00", pause1_end="10:30")
+        c.post("/eintrag/neu", d="2027-06-01", start="10:00", end="10:00")                    # ungültig, wird nicht gespeichert
+        c.post("/eintrag/neu", d="2027-06-01", start="18:00", end="19:00")
+        self.sql("UPDATE users SET name='=HYPERLINK(\"x\")' WHERE username='gruen'")
         text = lead.get("/export/zeiten.csv")[2]
+        self.sql("UPDATE users SET name='Gabi Grün' WHERE username='gruen'")
+        self.assertIn("Name;Datum;Art;Beginn;Ende;Pausen;Arbeitszeit;Status", text)
         rows = [r for r in csv.reader(io.StringIO(text), delimiter=";") if len(r) > 2 and r[1] == "2027-06-01"]
         self.assertEqual([r[3] for r in rows], ["7:00", "15:00", "18:00"])                       # nach Uhrzeit, nicht als Text
-        self.assertTrue(rows[1][6].startswith("'="))
-        self.assertTrue(rows[2][6].startswith("'+"))
+        self.assertEqual((rows[0][5], rows[0][6]), ("10:00–10:30", "6:00"))
+        self.assertTrue(rows[0][0].startswith("'="))                                             # keine Formel in Excel
         salden = lead.get("/export/salden.csv")[2]
         self.assertIn(";+46:00;", salden)                                                        # Zahlen bleiben unverändert
 

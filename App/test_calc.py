@@ -68,9 +68,8 @@ class Rechenregeln(unittest.TestCase):
 
     def test_T03_bloecke(self):
         p = person(25 * H, 2 * H)
-        d = calc.compute_day(p, MON, [(t("6:15"), t("6:30"), "vz"), (t("16:00"), t("17:00"), "vz"),
-                                      (t("17:00"), t("17:15"), "vz")])
-        self.assertEqual(fmt(d.vz), "1:30")
+        d = calc.compute_day(p, MON, [(t("6:15"), t("6:30")), (t("16:00"), t("17:00")), (t("17:00"), t("17:15"))])
+        self.assertEqual(fmt(d.work), "1:30")
         self.assertEqual(d.pause, 0)
 
     def test_T04_woche(self):
@@ -80,8 +79,8 @@ class Rechenregeln(unittest.TestCase):
         b[2].append((t("18:00"), t("19:00"), "vz"))
         b[3].append((t("16:15"), t("17:00"), "vz"))
         w = week(p, b)
-        self.assertEqual((fmt(w["kern"]), fmt(w["vz"]), fmt(w["ist"]), fmt(w["soll"]), fmt(w["diff"], True)),
-                         ("25:00", "2:45", "27:45", "27:00", "+0:45"))
+        self.assertEqual((fmt(w["work"]), fmt(w["ist"]), fmt(w["soll"]), fmt(w["diff"], True)),
+                         ("27:45", "27:45", "27:00", "+0:45"))
 
     def test_T05_urlaubstag(self):
         p = person(25 * H, 2 * H)
@@ -240,3 +239,35 @@ class Feiertage(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Pausen(unittest.TestCase):
+    """Einträge = Beginn, Ende und beliebig viele Pausen dazwischen."""
+
+    def test_eingetragene_pausen_werden_abgezogen(self):
+        p = person(25 * H, 2 * H)
+        d = calc.compute_day(p, MON, [(t("8:00"), t("16:30"), [(t("12:00"), t("12:30"))])])
+        self.assertEqual((fmt(d.work), fmt(d.breaks), d.pause, fmt(d.ist)), ("8:00", "0:30", 0, "8:00"))
+        d = calc.compute_day(p, MON, [(t("8:00"), t("17:00"), [(t("10:00"), t("10:15")), (t("12:00"), t("12:30"))])])
+        self.assertEqual((fmt(d.work), fmt(d.breaks), d.pause), ("8:15", "0:45", 0))
+
+    def test_zu_wenig_pause_wird_gesetzlich_ergaenzt(self):
+        p = person(25 * H, 2 * H)
+        d = calc.compute_day(p, MON, [(t("8:00"), t("16:00"), [(t("12:00"), t("12:15"))])])   # nur 15 Minuten
+        self.assertEqual((fmt(d.work), d.pause, fmt(d.ist)), ("7:45", 30, "7:15"))
+        d = calc.compute_day(p, MON, [(t("8:00"), t("16:00"))])                                 # gar keine Pause
+        self.assertEqual((fmt(d.work), d.pause, fmt(d.ist)), ("8:00", 30, "7:30"))
+
+    def test_pausen_pruefen(self):
+        s, e = t("8:00"), t("16:00")
+        self.assertEqual(calc.check_pauses(s, e, [(t("12:00"), t("12:30"))]), (None, None))
+        self.assertEqual(calc.check_pauses(s, e, [(t("12:30"), t("12:00"))])[1], 1)
+        self.assertIn("nicht zwischen", calc.check_pauses(s, e, [(t("7:30"), t("8:15"))])[0])
+        self.assertIn("überschneiden", calc.check_pauses(s, e, [(t("12:00"), t("12:30")), (t("12:15"), t("13:00"))])[0])
+
+    def test_speichern_und_lesen(self):
+        ps = [(t("12:00"), t("12:30")), (t("10:00"), t("10:15"))]
+        self.assertEqual(calc.pauses_from_text(calc.pauses_to_text(ps)), sorted(ps))
+        self.assertEqual(calc.pauses_from_text(""), [])
+        self.assertEqual(calc.segments(t("8:00"), t("16:00"), ps),
+                         [(t("8:00"), t("10:00")), (t("10:15"), t("12:00")), (t("12:30"), t("16:00"))])

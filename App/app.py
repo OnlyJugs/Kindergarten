@@ -17,7 +17,7 @@ import traceback
 from datetime import date, datetime, timedelta
 from html import escape as E
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, urlencode, urlsplit
+from urllib.parse import parse_qs, parse_qsl, urlencode, urlsplit
 
 import calc
 import db
@@ -26,7 +26,6 @@ import jobs
 from calc import fmt
 
 ROLES = {"mitarbeiter": "Mitarbeitende", "leitung": "Leitung", "traeger": "Träger"}
-SHORT = {"kern": "K", "vz": "VZ", "mehr": "M", "fortbildung": "FB"}
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATIC = os.path.join(HERE, "static")
 SECURE = False   # True, wenn die App über HTTPS läuft (Cookie nur verschlüsselt senden)
@@ -58,9 +57,9 @@ def flash_from(q):
     return None
 
 
-def time_input(name, value="", required=False, extra=""):
+def time_input(name, value="", required=False, extra="", placeholder="08:00"):
     """Uhrzeit als Textfeld: immer 24 Stunden, nie AM/PM – egal, wie der Browser eingestellt ist."""
-    return (f'<input name="{name}" value="{E(value)}" placeholder="08:00" maxlength="5" autocomplete="off" '
+    return (f'<input name="{name}" value="{E(value)}" placeholder="{placeholder}" maxlength="5" autocomplete="off" '
             f'pattern="{TIME_PATTERN}" title="Uhrzeit mit 24 Stunden, z. B. 08:00 oder 16:30"'
             f'{" required" if required else ""}{extra}>')
 
@@ -71,6 +70,7 @@ def csv_safe(text):
 
 
 def pause_reason(minutes):
+    """Warum zusätzlich Pause abgezogen wird (gesetzliche Mindestpause, F15–F17)."""
     if minutes == calc.LONG_LEN:
         return "über 9 Stunden ohne Unterbrechung von mindestens 30 Minuten"
     if minutes == calc.LONG_LEN - calc.PAUSE_LEN:
@@ -123,6 +123,7 @@ class Ctx:
     def __init__(self, con, q, form, today):
         self.con, self.q, self.form, self.today, self.user = con, q, form, today, None
         self.ip, self.token = "", None
+        self.theme, self.here = "auto", "/"     # Darstellung (Cookie) und aufgerufene Adresse für den Schalter
 
     def val(self, name, default=""):
         return (self.form.get(name) if name in self.form else self.q.get(name, default)) or default
@@ -165,7 +166,29 @@ class Ctx:
 
 # ---------- Seitenrahmen ----------
 
-def page(ctx, title, body, active="", flash=None):
+THEMES = {"auto": ("Automatisch", "wie am Gerät eingestellt"), "hell": ("Hell", ""), "dunkel": ("Dunkel", "")}
+COLOR_SCHEME = {"auto": "light dark", "hell": "light", "dunkel": "dark"}
+_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">'
+THEME_ICONS = {
+    "auto": _SVG + '<circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor"/></svg>',
+    "hell": _SVG + '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4'
+                   'M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>',
+    "dunkel": _SVG + '<path d="M20.5 14.5A8.5 8.5 0 1 1 9.5 3.5a7 7 0 0 0 11 11z"/></svg>',
+}
+
+
+def theme_switch(ctx):
+    """Symbol-Schaltfläche oben rechts; das Symbol zeigt die aktuelle Darstellung, der Klick öffnet die Auswahl."""
+    items = "".join(f'<button name="theme" value="{k}" aria-pressed="{"true" if k == ctx.theme else "false"}">'
+                    f'{THEME_ICONS[k]}<span>{l}{f"<small>{t}</small>" if t else ""}</span></button>'
+                    for k, (l, t) in THEMES.items())
+    label = f"Darstellung: {THEMES[ctx.theme][0]}"
+    return (f'<details class="theme"><summary title="{label}" aria-label="{label}">{THEME_ICONS[ctx.theme]}</summary>'
+            f'<form class="menu" method="post" action="/darstellung"><input type="hidden" name="back" value="{E(ctx.here)}">'
+            f'{items}</form></details>')
+
+
+def page(ctx, title, body, active="", flash=None, print_name=None, aside=None):
     u = ctx.user
     nav = ""
     if u:
@@ -175,11 +198,20 @@ def page(ctx, title, body, active="", flash=None):
         if u["role"] in ("leitung", "traeger"):
             items += [("/leitung", "Übersicht"), ("/protokoll", "Protokoll"), ("/export", "Export")]
         if u["role"] == "leitung":
-            items += [("/mitarbeitende", "Mitarbeitende"), ("/feiertage", "Feiertage"), ("/einstellungen", "Einstellungen")]
-        nav = "<nav>" + "".join(f'<a href="{p}" class="{"on" if p == active else ""}">{t}</a>' for p, t in items) + "</nav>"
-    who = (f'<span>{E(u["name"])} ({ROLES[u["role"]]})</span><a href="/passwort">Passwort ändern</a>'
-           '<form method="post" action="/logout"><button class="link">Abmelden</button></form>') if u else ""
+            items += [("/mitarbeitende", "Mitarbeitende"), ("/feiertage", "Feiertage")]
+        items += [("/einstellungen", "Einstellungen")]   # alle Rollen: dort wird auch das Passwort geändert
+        links = "".join(f'<a href="{p}" class="{"on" if p == active else ""}">{t}</a>' for p, t in items)
+        nav = f"<nav>{links}{print_menu(print_name) if print_name else ''}</nav>"
+    who = ""
+    if u:
+        initial = E((u["name"].strip() or u["username"])[:1].upper())
+        who = (f'<details class="usermenu"><summary title="{E(u["name"])}" aria-label="Benutzermenü von {E(u["name"])}">'
+               f'{initial}</summary><div class="menu">'
+               f'<div class="who"><b>{E(u["name"])}</b><span class="muted">{E(u["username"])} · {ROLES[u["role"]]}</span></div>'
+               '<form method="post" action="/logout"><button>Abmelden</button></form></div></details>')
     flash = flash or flash_from(ctx.q)
+    if flash and flash[0] == "msg":      # Erfolgsmeldungen (grün) werden nicht angezeigt, nur Fehler
+        flash = None
     note = f'<div class="{flash[0]}">{E(flash[1])}</div>' if flash else ""
     if u and u["role"] == "leitung":
         try:
@@ -189,11 +221,13 @@ def page(ctx, title, body, active="", flash=None):
         if failed:
             note = (f'<div class="err noprint">Achtung: Die automatische Datensicherung in den eingestellten Ordner klappt nicht '
                     f'({E(failed)}). <a href="/einstellungen">Einstellungen prüfen</a></div>') + note
-    return f"""<!doctype html><html lang="de"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1"><title>{E(title)} – Kita Zeiterfassung</title>
+    return f"""<!doctype html><html lang="de" data-theme="{ctx.theme}"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="{COLOR_SCHEME[ctx.theme]}">
+<title>{E(title)} – Kita Zeiterfassung</title>
 <link rel="stylesheet" href="/static/style.css"></head><body>
-<header class="top"><span class="brand">☀ Kita Sonnenschein – Arbeitszeit</span>{who}</header>{nav}
-<main>{note}{body}</main></body></html>"""
+<header class="top"><span class="brand">Kita Sonnenschein</span>{theme_switch(ctx)}{who}</header>{nav}
+{f'<main class="wide"><div class="withside"><div>{note}{body}</div>{aside}</div></main>' if aside else f'<main>{note}{body}</main>'}
+{MENU_SCRIPT}</body></html>"""
 
 
 def person_banner(ctx, u):
@@ -203,13 +237,57 @@ def person_banner(ctx, u):
     return f'<div class="hint noprint">Sie sehen das Zeitkonto von <b>{E(u["name"])}</b>{ro}. <a href="/leitung">Zurück zur Übersicht</a></div>'
 
 
+# Menüs in der Kopfzeile (Darstellung, Benutzer) und das Menü ⋯ in der Navigationsleiste der Übersichten schließen bei
+# Klick daneben oder mit Escape; ohne JavaScript per erneutem Klick aufs Symbol. Öffnet man eines, schließen sich die anderen.
+# „Als PDF speichern“ setzt den Seitentitel kurz auf den Dateinamen, den der Browser im Druckfenster als Vorschlag nimmt.
+MENU_SCRIPT = """<script>
+var KITA_MENUS = "header.top details[open], details.menu[open]";
+function kitaPrint(name) {
+  document.querySelectorAll("details.menu[open]").forEach(function (m) { m.open = false; });
+  if (name) {
+    var old = document.title;
+    document.title = name;
+    window.addEventListener("afterprint", function () { document.title = old; }, {once: true});
+  }
+  window.print();
+}
+document.addEventListener("click", function (e) {
+  document.querySelectorAll(KITA_MENUS).forEach(function (m) { if (!m.contains(e.target)) m.open = false; });
+});
+function kitaAddPause() {      // Tagesseite: weitere Pausenzeile aus der Vorlage anhängen
+  var list = document.getElementById("pauses"), n = +list.dataset.next;
+  list.insertAdjacentHTML("beforeend", document.getElementById("pause-row").innerHTML.replace(/__N__/g, n));
+  list.dataset.next = n + 1;
+  list.lastElementChild.querySelector("input").focus();
+}
+document.addEventListener("keydown", function (e) {
+  if (e.key === "Escape") document.querySelectorAll(KITA_MENUS).forEach(function (m) {
+    m.open = false; m.querySelector("summary").focus();
+  });
+});
+</script>"""
+
+
+def print_menu(file_name):
+    """Menü ⋯ rechts in der Navigationsleiste der Übersichten: Drucken / als PDF speichern (file_name = Vorschlag für die PDF-Datei)."""
+    return ('<details class="menu noprint"><summary title="Weitere Aktionen" aria-label="Weitere Aktionen">⋯</summary>'
+            '<div class="menu-list">'
+            '<button type="button" onclick="kitaPrint()">Drucken</button>'
+            f'<button type="button" data-file="{E(file_name)}" onclick="kitaPrint(this.dataset.file)">Als PDF speichern</button>'
+            '</div></details>')
+
+
 def hidden(ctx, u, d):
     return f'<input type="hidden" name="u" value="{u["id"]}"><input type="hidden" name="d" value="{d.isoformat()}">'
 
 
+def pauses_text(pauses):
+    return ", ".join(f"{fmt(a)}–{fmt(b)}" for a, b in pauses)
+
+
 def times_text(day):
-    parts = [f"{fmt(b[0])}–{fmt(b[1])} {SHORT[b[2]]}" + (f" ({E(b[3])})" if len(b) > 3 and b[3] else "")
-             for b in day.blocks]
+    parts = [f"{fmt(s)}–{fmt(e)}" + (f' <span class="muted">(Pause {pauses_text(ps)})</span>' if ps else "")
+             for s, e, ps in day.blocks]
     if day.reason:
         parts.append(f"<b>{day.reason}</b>")
     if day.open:
@@ -260,18 +338,41 @@ def session_cookie(token):
     return f"sid={token}; HttpOnly; SameSite=Strict; Path=/" + ("; Secure" if SECURE else "")
 
 
+def theme_set(ctx):
+    """Hell/Dunkel/Auto für dieses Gerät merken (Cookie) und zur selben Seite zurück."""
+    choice = ctx.form.get("theme", "auto")
+    if choice not in THEMES:
+        choice = "auto"
+    try:
+        back = urlsplit(ctx.form.get("back", "/"))
+    except ValueError:
+        back = urlsplit("/")
+    path = back.path if not back.scheme and not back.netloc and ("GET", back.path) in ROUTES else "/"
+    keep = [(k, v) for k, v in parse_qsl(back.query) if k not in ("msg", "err", "sig")]   # Meldungen nicht übernehmen
+    raise Redirect(path + ("?" + urlencode(keep) if keep and path != "/" else ""), cookie=theme_cookie(choice))
+
+
+def theme_cookie(choice):
+    if choice == "auto":
+        return "theme=; Max-Age=0; Path=/"
+    return f"theme={choice}; Max-Age=31536000; SameSite=Lax; Path=/" + ("; Secure" if SECURE else "")
+
+
 def logout(ctx):
     ctx.con.execute("DELETE FROM sessions WHERE token=?", (ctx.token,))
     raise Redirect("/login", cookie=session_cookie(None))
 
 
 def password_form(ctx):
-    return page(ctx, "Passwort ändern", f"""<div class="card" style="max-width:460px"><h1>Passwort ändern</h1>
-<form method="post" action="/passwort">
+    raise Redirect("/einstellungen")             # alte Lesezeichen: das Formular steht jetzt in den Einstellungen
+
+
+def password_card():
+    return f"""<form method="post" action="/passwort" class="card"><h2>Passwort ändern</h2>
 <label>Bisheriges Passwort <input name="old" type="password" autocomplete="current-password" required></label>
 <label>Neues Passwort (mindestens {db.PW_MIN} Zeichen) <input name="new" type="password" autocomplete="new-password" required minlength="{db.PW_MIN}"></label>
 <label>Neues Passwort wiederholen <input name="new2" type="password" autocomplete="new-password" required></label>
-<button class="primary">Passwort speichern</button></form></div>""")
+<button class="primary">Passwort speichern</button></form>"""
 
 
 def password_save(ctx):
@@ -290,13 +391,13 @@ def password_save(ctx):
     elif f.get("new") == f.get("old"):
         err = "Das neue Passwort muss sich vom bisherigen unterscheiden"
     if err:
-        raise Redirect(url("/passwort", err=err))
+        raise Redirect(url("/einstellungen", err=err))
     ctx.con.execute("UPDATE users SET pw=? WHERE id=?", (db.hash_pw(f["new"]), u["id"]))
     ctx.con.execute("DELETE FROM sessions WHERE user_id=? AND token!=?", (u["id"], ctx.token))
     db.clear_fails(ctx.con, key)
     db.set_setting(ctx.con, "demo", "0")      # ab jetzt stimmt der Hinweis auf die Beispielkonten nicht mehr
     db.log(ctx.con, u["id"], u["id"], None, "Passwort geändert")
-    raise Redirect(url("/passwort", msg="Das Passwort wurde geändert"))
+    raise Redirect(url("/einstellungen", msg="Das Passwort wurde geändert"))
 
 
 def home(ctx):
@@ -316,13 +417,51 @@ def week_stats(ctx, u, p, d):
 <div class="stat"><small>{"Mein Saldo" if own else "Saldo"} (Stand heute)</small><b>{signed(db.balance_today(ctx.con, u, ctx.today, p))}</b></div>
 <div class="stat"><small>{wk} gearbeitet</small><b>{fmt(t["ist"])}</b> <span class="muted">von {fmt(t["soll"])}</span></div>
 <div class="stat"><small>{"Das muss ich noch machen" if own else "Noch offen in dieser Woche"}</small><b>{fmt(left)}</b></div>
-<div class="stat"><small>Verfügungszeit {"diese Woche" if wk == "Diese Woche" else wk}</small><b>{fmt(t["vz"])}</b> <span class="muted">von {fmt(p.vz_target(week))}</span></div>
 </div>"""
 
 
 def active_absence(ctx, u, d):
     return ctx.con.execute("SELECT * FROM absences WHERE user_id=? AND day=? AND cancelled=0",
                            (u["id"], d.isoformat())).fetchone()
+
+
+def day_problem(p, day):
+    """Was an einem vergangenen Tag fehlt (sonst None)."""
+    return "Nichts eingetragen" if day.open else None
+
+
+def day_sidebar(ctx, u, p, d):
+    """Seitenleiste der Tagesseite: oben der letzte offene/fehlerhafte Tag, darunter die letzten 7 Tage."""
+    up, today = ctx.uparam(u), ctx.today
+    link = lambda x, text: f'<a href="{url("/tag", d=x.isoformat(), u=up)}">{text}</a>'
+    first = max(p.start_date, today - timedelta(days=60))
+    past = db.days(ctx.con, u, first, today - timedelta(days=1), p) if first < today else []
+    problems = [(x, day_problem(p, x)) for x in past]
+    problems = [(x, why) for x, why in problems if why]
+    if problems:
+        last, why = problems[-1]
+        top = (f'<div class="side-alert"><small>Zuletzt offen</small><b>{link(last.date, dstr(last.date))}</b>'
+               f'<span>{E(why)}</span></div>')
+    else:
+        top = '<div class="side-ok"><small>Zuletzt offen</small><b>Alles eingetragen ✓</b></div>'
+    rows = []
+    for x in db.days(ctx.con, u, today - timedelta(days=6), today, p):
+        why = day_problem(p, x) if x.date < today else None
+        if why:
+            state = '<span class="minus">fehlt</span>' if x.open else '<span class="minus">prüfen</span>'
+        elif x.reason:
+            state = f'<span class="muted">{E(x.reason)}</span>'
+        elif x.blocks or x.credit:
+            state = f'{fmt(x.ist)} {signed(x.diff) if x.workday or x.diff else ""}'
+        elif x.workday:
+            state = '<span class="muted">noch offen</span>'      # heute
+        else:
+            state = '<span class="muted">frei</span>'
+        label = "Heute" if x.date == today else dstr(x.date, True)
+        cls = ' class="on"' if x.date == d else ""
+        rows.append(f'<li{cls}>{link(x.date, label)}<span>{state}</span></li>')
+    return (f'<aside class="side noprint"><div class="side-in">{top}<hr><h2>Letzte 7 Tage</h2>'
+            f'<ul class="side-days">{"".join(rows)}</ul></div></aside>')
 
 
 def view_day(ctx):
@@ -339,13 +478,6 @@ def view_day(ctx):
     hid = hidden(ctx, u, d)
     out = [person_banner(ctx, u), week_stats(ctx, u, p, d)]
 
-    missing = db.open_days(con, u, ctx.today, p=p)
-    if missing:
-        links = ", ".join(f'<a href="{url("/tag", d=m.isoformat(), u=up)}">{dstr(m, True)}</a>' for m in missing[-8:])
-        more = f" und {len(missing) - 8} weitere" if len(missing) > 8 else ""
-        what = "1 vergangenen Arbeitstag" if len(missing) == 1 else f"{len(missing)} vergangene Arbeitstage"
-        out.append(f'<div class="hint">Für {what} ist noch nichts eingetragen: {links}{more}</div>')
-
     prev, nxt = d - timedelta(days=1), d + timedelta(days=1)
     title = "Heute" if d == ctx.today else calc.WEEKDAYS[d.weekday()]
     out.append(f"""<div class="row between noprint" style="margin-bottom:.6rem">
@@ -358,14 +490,6 @@ def view_day(ctx):
     if blocked:
         ignored = " Die Einträge an diesem Tag zählen nicht mit." if any(not r["cancelled"] for r in rows) else ""
         out.append(f'<div class="hint">{E(blocked)}.{ignored}</div>')
-    if d == ctx.today and write and not blocked and u["id"] == ctx.user["id"]:
-        out.append(stamp_box(ctx, u, day, has_absence=bool(absence)))
-    elif write and u["id"] != ctx.user["id"]:
-        st = con.execute("SELECT * FROM stamps WHERE user_id=?", (u["id"],)).fetchone()
-        if st and (st["day"] == d.isoformat() or d == ctx.today):      # Leitung: vergessenen Stempel auflösen können
-            out.append(f'<div class="hint">{E(u["name"])} hat am {dstr(date.fromisoformat(st["day"]))} um {fmt(st["start"])} '
-                       f'eingestempelt und noch nicht ausgestempelt. <form class="inline" method="post" action="/stempel/verwerfen">'
-                       f'{hid}<button class="small">Stempel verwerfen</button></form></div>')
     if closure:
         credit = f" – Gutschrift {fmt(day.credit)}" if day.credit else ""
         out.append(f'<div class="hint"><b>{calc.CLOSURES[closure["kind"]]}:</b> {E(closure["name"])}{credit}</div>')
@@ -377,16 +501,8 @@ def view_day(ctx):
     if not day.workday and not rows and not blocked:
         out.append('<p class="muted">Kein Arbeitstag laut Dienstplan.</p>')
 
-    has_kern = any(r["kind"] == "kern" and not r["cancelled"] for r in rows)
     edit_id = ctx.q.get("edit")
     edit = next((r for r in rows if str(r["id"]) == edit_id and not r["cancelled"]), None) if can_add else None
-    suggest_other = ctx.q.get("kern") == "1"
-    if can_add and day.planned and not has_kern and not closure and not edit:
-        s, e = day.planned
-        out.append(f"""<div class="suggest"><b>Kernzeit laut Dienstplan: {fmt(s)}–{fmt(e)}</b>
-<div class="row" style="margin-top:.5rem"><form class="inline" method="post" action="/kern/bestaetigen">{hid}
-<button class="primary">✓ So gearbeitet</button></form>
-<a class="btn" href="{url('/tag', d=d.isoformat(), u=up, kern=1)}#form">Andere Zeit</a></div></div>""")
 
     active = [r for r in rows if not r["cancelled"]]
     if active:
@@ -398,70 +514,90 @@ def view_day(ctx):
             if write:
                 btn += (f'<form class="inline" method="post" action="/eintrag/storno" onsubmit="return confirm(\'Eintrag stornieren?\')">{hid}'
                         f'<input type="hidden" name="id" value="{r["id"]}"><button class="small">Stornieren</button></form>')
-            note = f' · {E(r["note"])}' if r["note"] else ""
+            ps = calc.pauses_from_text(r["pauses"])
+            work = sum(b - a for a, b in calc.segments(r["start"], r["end"], ps))
             out.append(f'<li><span class="t">{fmt(r["start"])}–{fmt(r["end"])}</span>'
-                       f'<span class="grow">{calc.KINDS[r["kind"]]}{note}</span><b>{fmt(r["end"] - r["start"])}</b> {btn}</li>')
+                       f'<span class="grow muted">{"Pause " + pauses_text(ps) if ps else "ohne Pause"}</span>'
+                       f'<b>{fmt(work)}</b> {btn}</li>')
         out.append("</ul>")
 
-    pause = f' − Pause {fmt(day.pause)} <span class="muted">({pause_reason(day.pause)})</span>' if day.pause else ""
+    pause = (f' − gesetzliche Pause {fmt(day.pause)} <span class="muted">({pause_reason(day.pause)})</span>'
+             if day.pause else "")
     credit = f" + Gutschrift {fmt(day.credit)}" if day.credit else ""
-    worked = day.kern + day.vz + day.mehr + day.fortbildung
-    out.append(f'<p>Gearbeitet {fmt(worked)}{pause}{credit} = <b>{fmt(day.ist)}</b> · Soll {fmt(day.soll)} · '
+    out.append(f'<p>Gearbeitet {fmt(day.work)}{pause}{credit} = <b>{fmt(day.ist)}</b> · Soll {fmt(day.soll)} · '
                f'Differenz {signed(day.diff)}</p>')
 
     if can_add:
-        if edit:
-            kind, s, e, note = edit["kind"], clock(edit["start"]), clock(edit["end"]), edit["note"]
-            head, action, label = "Eintrag ändern", "/eintrag/aendern", "Änderung speichern"
-            extra = (f'<input type="hidden" name="id" value="{edit["id"]}">',
-                     f'<a class="btn" href="{url("/tag", d=d.isoformat(), u=up)}">Abbrechen</a>')
-        else:
-            head, action, label, extra = "Zeit eintragen", "/eintrag/neu", "Eintragen", ("", "")
-            kind, s, e, note = "vz", "", "", ""
-            if suggest_other and day.planned:
-                kind, s, e = "kern", clock(day.planned[0]), clock(day.planned[1])
-        if ctx.q.get("r"):      # nach einem Eingabefehler: die getippten Werte stehen lassen, falsche Felder markieren
-            kind = ctx.q["art"] if ctx.q.get("art") in calc.KINDS else kind
-            s, e, note = ctx.q.get("von", ""), ctx.q.get("bis", ""), ctx.q.get("notiz", "")
-        wrong = ctx.q.get("bad", "").split(",")
-        mark = lambda k: ' class="bad"' if k in wrong else ""
-        opts = "".join(f'<option value="{k}"{" selected" if k == kind else ""}>{v}</option>' for k, v in calc.KINDS.items())
-        out.append(f"""<form id="form" method="post" action="{action}"><h2>{head}</h2>{hid}{extra[0]}
-<div class="grid"><label>Art <select name="kind">{opts}</select></label>
-<label>Von {time_input("start", s, required=True, extra=mark("start"))}</label>
-<label>Bis {time_input("end", e, required=True, extra=mark("end"))}</label>
-<label>Bemerkung <input name="note" value="{E(note)}" maxlength="80" placeholder="z. B. Einkauf"></label></div>
-<div class="row" style="margin-top:.7rem"><button class="primary">{label}</button>{extra[1]}</div></form>""")
+        out.append(entry_form(ctx, u, d, edit, hid, up))
         if day.workday and not closure and not edit:
             btns = "".join(f'<button name="kind" value="{k}">{v}</button>' for k, v in calc.ABSENCES.items())
-            out.append(f'<form method="post" action="/abwesenheit/setzen" style="margin-top:1.2rem"><h2>Ganzer Tag abwesend</h2>{hid}'
+            out.append(f'<form method="post" action="/abwesenheit/setzen" class="noprint" style="margin-top:1.2rem"><h2>Ganzer Tag abwesend</h2>{hid}'
                        f'<label style="max-width:20rem">Mehrere Tage? Bis einschließlich (sonst leer lassen) '
                        f'<input type="date" name="to" min="{d.isoformat()}"></label><div class="row">{btns}</div>'
                        f'<p class="muted">Jeder Arbeitstag wird automatisch mit dem Tagessoll ({fmt(day.soll)}) gutgeschrieben.</p></form>')
 
     gone = [r for r in rows if r["cancelled"]]
     if gone:
-        out.append("<details><summary>Stornierte Einträge (" + str(len(gone)) + ')</summary><ul class="blocks">')
+        out.append('<details class="noprint"><summary>Stornierte Einträge (' + str(len(gone)) + ')</summary><ul class="blocks">')
         for r in gone:
+            ps = calc.pauses_from_text(r["pauses"])
             out.append(f'<li class="cancelled"><span class="t">{fmt(r["start"])}–{fmt(r["end"])}</span>'
-                       f'<span class="grow">{calc.KINDS[r["kind"]]} {E(r["note"])}</span></li>')
+                       f'<span class="grow">{"Pause " + pauses_text(ps) if ps else ""}</span></li>')
         out.append("</ul></details>")
     out.append("</div>")
-    return page(ctx, "Tag", "".join(out), "/tag")
+    return page(ctx, "Tag", "".join(out), "/tag", aside=day_sidebar(ctx, u, p, d), print_name=f"Tag {d.isoformat()} {u['name']}")
 
 
 def back(ctx, u, d, **kw):
     raise Redirect(url("/tag", d=d.isoformat(), u=ctx.uparam(u), **kw))
 
 
-def read_block(ctx, u, d, skip_id=None):
+def pause_row(n, a="", b="", wrong=()):
+    mark = lambda k: ' class="bad"' if k in wrong else ""
+    return (f'<div class="pause-row"><label>Pause von {time_input(f"pause{n}_start", a, extra=mark(f"pause{n}_start"), placeholder="12:00")}</label>'
+            f'<label>bis {time_input(f"pause{n}_end", b, extra=mark(f"pause{n}_end"), placeholder="12:30")}</label>'
+            f'<button type="button" class="small" onclick="this.closest(\'.pause-row\').remove()" aria-label="Pause entfernen">Entfernen</button></div>')
+
+
+def entry_form(ctx, u, d, edit, hid, up):
+    """Arbeitszeit eintragen bzw. ändern: Beginn, Ende und beliebig viele Pausen dazwischen."""
+    if edit:
+        s, e = clock(edit["start"]), clock(edit["end"])
+        pauses = [(clock(a), clock(b)) for a, b in calc.pauses_from_text(edit["pauses"])]
+        head, action, label = "Eintrag ändern", "/eintrag/aendern", "Änderung speichern"
+        extra = (f'<input type="hidden" name="id" value="{edit["id"]}">',
+                 f'<a class="btn" href="{url("/tag", d=d.isoformat(), u=up)}">Abbrechen</a>')
+    else:
+        s, e, pauses = "", "", []
+        head, action, label, extra = "Arbeitszeit eintragen", "/eintrag/neu", "Eintragen", ("", "")
+    if ctx.q.get("r"):      # nach einem Eingabefehler: die getippten Werte stehen lassen, falsche Felder markieren
+        s, e = ctx.q.get("von", ""), ctx.q.get("bis", "")
+        pauses = [tuple((p.split("-", 1) + [""])[:2]) for p in ctx.q.get("pz", "").split(";") if p]
+    wrong = ctx.q.get("bad", "").split(",")
+    mark = lambda k: ' class="bad"' if k in wrong else ""
+    rows = "".join(pause_row(i, a, b, wrong) for i, (a, b) in enumerate(pauses, 1))
+    return f"""<form id="form" class="noprint" method="post" action="{action}"><h2>{head}</h2>{hid}{extra[0]}
+<div class="grid"><label>Beginn {time_input("start", s, required=True, extra=mark("start"))}</label>
+<label>Ende {time_input("end", e, required=True, extra=mark("end"), placeholder="16:30")}</label></div>
+<div id="pauses" class="pauses" data-next="{len(pauses) + 1}">{rows}</div>
+<template id="pause-row">{pause_row("__N__")}</template>
+<button type="button" class="small" onclick="kitaAddPause()">+ Pause hinzufügen</button>
+<div class="row" style="margin-top:.9rem"><button class="primary">{label}</button>{extra[1]}</div></form>"""
+
+
+def read_entry(ctx, u, d, skip_id=None):
+    """Beginn, Ende und Pausen aus dem Formular prüfen. Gibt (beginn, ende, pausen_text) zurück."""
     f = ctx.form
+    nums = sorted({int(k[5:-6]) for k in f if k.startswith("pause") and k.endswith("_start") and k[5:-6].isdigit()}
+                  | {int(k[5:-4]) for k in f if k.startswith("pause") and k.endswith("_end") and k[5:-4].isdigit()})
+    raw = [(f.get(f"pause{n}_start", "").strip()[:8], f.get(f"pause{n}_end", "").strip()[:8]) for n in nums[:20]]
+    raw = [(a, b) for a, b in raw if a or b]      # leere Pausenzeilen zählen nicht
 
     def fail(text, *bad):
         """Zurück zum Formular: Die Eingaben bleiben stehen, die falschen Felder werden markiert."""
-        raise Redirect(url("/tag", d=d.isoformat(), u=ctx.uparam(u), edit=skip_id, r=1, art=f.get("kind"),
+        raise Redirect(url("/tag", d=d.isoformat(), u=ctx.uparam(u), edit=skip_id, r=1,
                            von=f.get("start", "").strip()[:8], bis=f.get("end", "").strip()[:8],
-                           notiz=f.get("note", "").strip()[:80], bad=",".join(bad), err=text) + "#form")
+                           pz=";".join(f"{a}-{b}" for a, b in raw), bad=",".join(bad), err=text) + "#form")
 
     blocked = outside(db.person(ctx.con, u), d)
     if blocked:
@@ -470,9 +606,6 @@ def read_block(ctx, u, d, skip_id=None):
     if absent:
         back(ctx, u, d, err=f"Für diesen Tag ist {calc.ABSENCES[absent['kind']]} eingetragen. "
                             "Bitte zuerst zurücknehmen (nur ganze Tage möglich).")
-    kind = f.get("kind")
-    if kind not in calc.KINDS:
-        fail("Bitte eine Art auswählen")
     times, wrong, why = {}, [], ""
     for k in ("start", "end"):
         try:
@@ -480,13 +613,33 @@ def read_block(ctx, u, d, skip_id=None):
         except ValueError as ex:
             wrong.append(k)
             why = why or str(ex)
+    pauses = []
+    for i, (a, b) in enumerate(raw, 1):
+        try:
+            pauses.append((calc.parse_clock(a), calc.parse_clock(b)))
+        except ValueError as ex:
+            wrong += [k for k, v in ((f"pause{i}_start", a), (f"pause{i}_end", b)) if not v or not valid_clock(v)]
+            why = why or ("Bitte bei jeder Pause Beginn und Ende eintragen" if not a or not b else str(ex))
     if wrong:
         fail(f"{why} – nichts gespeichert", *wrong)
     s, e = times["start"], times["end"]
     err = calc.check_block(s, e, others(ctx, u, d, skip_id))
     if err:
         fail(f"{err} – nichts gespeichert", *(("end",) if e <= s else ("start", "end")))
-    return s, e, kind, f.get("note", "").strip()[:80]
+    err, i = calc.check_pauses(s, e, pauses)
+    if err:
+        fail(f"{err} – nichts gespeichert", f"pause{i}_start", f"pause{i}_end")
+    if not calc.segments(s, e, pauses):
+        fail("Die Pausen umfassen die ganze Zeit – nichts gespeichert", "start", "end")
+    return s, e, calc.pauses_to_text(pauses)
+
+
+def valid_clock(text):
+    try:
+        calc.parse_clock(text)
+        return True
+    except ValueError:
+        return False
 
 
 def others(ctx, u, d, skip_id=None):
@@ -495,98 +648,16 @@ def others(ctx, u, d, skip_id=None):
         if r["id"] != skip_id]
 
 
-def insert_entry(ctx, u, d, s, e, kind, note="", action="Eintrag neu"):
-    ctx.con.execute("INSERT INTO entries(user_id,day,start,end,kind,note) VALUES(?,?,?,?,?,?)",
-                    (u["id"], d.isoformat(), s, e, kind, note))
-    db.log(ctx.con, ctx.user["id"], u["id"], d, action, "", db.describe(s, e, kind, note))
-
-
-# ---------- Ein-/Ausstempeln (F33) ----------
-
-def now_minutes():
-    n = datetime.now()
-    return n.hour * 60 + n.minute
-
-
-def stamp_box(ctx, u, day, has_absence):
-    st = ctx.con.execute("SELECT * FROM stamps WHERE user_id=?", (u["id"],)).fetchone()
-    discard = '<form class="inline" method="post" action="/stempel/verwerfen"><button class="small">Verwerfen</button></form>'
-    if st and st["day"] != ctx.today.isoformat():
-        sd = date.fromisoformat(st["day"])
-        return (f'<div class="hint">Am {dstr(sd)} wurde um {fmt(st["start"])} eingestempelt, aber nicht ausgestempelt. '
-                f'Bitte die Zeit <a href="{url("/tag", d=st["day"])}">an diesem Tag von Hand eintragen</a> und den Stempel verwerfen. {discard}</div>')
-    if st:
-        return (f'<div class="suggest"><b>Eingestempelt seit {fmt(st["start"])}</b> ({calc.KINDS[st["kind"]]})'
-                f'<div class="row" style="margin-top:.5rem"><form class="inline" method="post" action="/stempel/aus">'
-                f'<button class="primary">■ Ausstempeln</button></form>{discard}</div></div>')
-    if has_absence:
-        return ""
-    default = "kern" if day.planned and not day.kern else "vz"
-    opts = "".join(f'<option value="{k}"{" selected" if k == default else ""}>{v}</option>' for k, v in calc.KINDS.items())
-    return (f'<form method="post" action="/stempel/ein" class="row noprint" style="margin-bottom:.8rem">'
-            f'<select name="kind" style="width:auto" aria-label="Art">{opts}</select>'
-            f'<button>▶ Jetzt einstempeln</button></form>')
-
-
-def stamp_in(ctx):
-    u, d = ctx.user, ctx.today
-    kind = ctx.form.get("kind")
-    if kind not in calc.KINDS:
-        raise NotFound()
-    blocked = outside(db.person(ctx.con, u), d)
-    if blocked:
-        back(ctx, u, d, err=blocked)
-    if ctx.con.execute("SELECT 1 FROM stamps WHERE user_id=?", (u["id"],)).fetchone():
-        back(ctx, u, d, err="Sie sind schon eingestempelt")
-    if active_absence(ctx, u, d):
-        back(ctx, u, d, err="Für heute ist eine Abwesenheit eingetragen")
-    now = now_minutes()
-    if any(s <= now < e for s, e in others(ctx, u, d)):
-        back(ctx, u, d, err="Für diese Uhrzeit gibt es schon einen Eintrag")
-    ctx.con.execute("INSERT INTO stamps VALUES(?,?,?,?)", (u["id"], d.isoformat(), now, kind))
-    back(ctx, u, d, msg=f"Eingestempelt um {fmt(now)}")
-
-
-def stamp_out(ctx):
-    u, d = ctx.user, ctx.today
-    st = ctx.con.execute("SELECT * FROM stamps WHERE user_id=?", (u["id"],)).fetchone()
-    if not st:
-        back(ctx, u, d, err="Sie sind nicht eingestempelt")
-    if st["day"] != d.isoformat():
-        back(ctx, u, d, err="Der Stempel ist von einem anderen Tag. Bitte die Zeit dort von Hand eintragen und den Stempel verwerfen.")
-    blocked = outside(db.person(ctx.con, u), d)
-    if blocked:
-        back(ctx, u, d, err=blocked + " – bitte den Stempel verwerfen")
-    absent = active_absence(ctx, u, d)
-    if absent:
-        back(ctx, u, d, err=f"Für heute ist {calc.ABSENCES[absent['kind']]} eingetragen. "
-                            "Bitte die Abwesenheit zurücknehmen oder den Stempel verwerfen.")
-    now = now_minutes()
-    if now <= st["start"]:
-        back(ctx, u, d, err="Zwischen Ein- und Ausstempeln muss mindestens eine Minute liegen")
-    err = calc.check_block(st["start"], now, others(ctx, u, d))
-    if err:
-        back(ctx, u, d, err=f"{err} – bitte den Eintrag prüfen oder den Stempel verwerfen")
-    insert_entry(ctx, u, d, st["start"], now, st["kind"], action="Eintrag neu (gestempelt)")
-    ctx.con.execute("DELETE FROM stamps WHERE user_id=?", (u["id"],))
-    back(ctx, u, d, msg=f"Ausgestempelt: {fmt(st['start'])}–{fmt(now)}")
-
-
-def stamp_discard(ctx):
-    u, d = ctx.target(), ctx.day()        # die Leitung kann auch den vergessenen Stempel einer anderen Person verwerfen
-    ctx.need_write(u)
-    st = ctx.con.execute("SELECT * FROM stamps WHERE user_id=?", (u["id"],)).fetchone()
-    if st:
-        ctx.con.execute("DELETE FROM stamps WHERE user_id=?", (u["id"],))
-        if u["id"] != ctx.user["id"]:
-            db.log(ctx.con, ctx.user["id"], u["id"], st["day"], "Stempel verworfen", f"eingestempelt um {fmt(st['start'])}", "")
-    back(ctx, u, d, msg="Stempel verworfen")
+def insert_entry(ctx, u, d, s, e, pauses="", action="Eintrag neu"):
+    ctx.con.execute("INSERT INTO entries(user_id,day,start,end,kind,pauses) VALUES(?,?,?,?,'arbeit',?)",
+                    (u["id"], d.isoformat(), s, e, pauses))
+    db.log(ctx.con, ctx.user["id"], u["id"], d, action, "", db.describe(s, e, pauses))
 
 
 def entry_new(ctx):
     u, d = ctx.target(), ctx.day()
     ctx.need_write(u)
-    insert_entry(ctx, u, d, *read_block(ctx, u, d))
+    insert_entry(ctx, u, d, *read_entry(ctx, u, d))
     back(ctx, u, d, msg="Gespeichert")
 
 
@@ -603,10 +674,10 @@ def entry_edit(ctx):
     ctx.need_write(u)
     r = get_entry(ctx, u)
     d = date.fromisoformat(r["day"])
-    s, e, kind, note = read_block(ctx, u, d, r["id"])
-    ctx.con.execute("UPDATE entries SET start=?, end=?, kind=?, note=? WHERE id=?", (s, e, kind, note, r["id"]))
+    s, e, pauses = read_entry(ctx, u, d, r["id"])
+    ctx.con.execute("UPDATE entries SET start=?, end=?, pauses=? WHERE id=?", (s, e, pauses, r["id"]))
     db.log(ctx.con, ctx.user["id"], u["id"], d, "Eintrag geändert",
-           db.describe(r["start"], r["end"], r["kind"], r["note"]), db.describe(s, e, kind, note))
+           db.describe(r["start"], r["end"], r["pauses"]), db.describe(s, e, pauses))
     back(ctx, u, d, msg="Änderung gespeichert")
 
 
@@ -616,36 +687,8 @@ def entry_cancel(ctx):
     r = get_entry(ctx, u)
     ctx.con.execute("UPDATE entries SET cancelled=1 WHERE id=?", (r["id"],))
     db.log(ctx.con, ctx.user["id"], u["id"], r["day"], "Eintrag storniert",
-           db.describe(r["start"], r["end"], r["kind"], r["note"]), "storniert")
+           db.describe(r["start"], r["end"], r["pauses"]), "storniert")
     back(ctx, u, date.fromisoformat(r["day"]), msg="Eintrag storniert")
-
-
-def confirm_kern(ctx, u, p, d):
-    """Kernzeit laut Dienstplan übernehmen. True, wenn ein Eintrag angelegt wurde."""
-    day = db.days(ctx.con, u, d, d, p)[0]
-    if not day.planned or day.reason or day.kern:
-        return False
-    s, e = day.planned
-    if calc.check_block(s, e, [(b[0], b[1]) for b in day.blocks]):
-        return False
-    insert_entry(ctx, u, d, s, e, "kern")
-    return True
-
-
-def kern_confirm(ctx):
-    u, d = ctx.target(), ctx.day()
-    ctx.need_write(u)
-    if confirm_kern(ctx, u, db.person(ctx.con, u), d):
-        back(ctx, u, d, msg="Kernzeit eingetragen")
-    back(ctx, u, d, err="Kernzeit konnte nicht übernommen werden (Überschneidung oder schon eingetragen)")
-
-
-def week_confirm(ctx):
-    u, d = ctx.target(), ctx.day()
-    ctx.need_write(u)
-    p, mon = db.person(ctx.con, u), calc.monday(d)
-    n = sum(confirm_kern(ctx, u, p, x) for x in calc.daterange(mon, min(mon + timedelta(days=6), ctx.today)))
-    raise Redirect(url("/woche", d=d.isoformat(), u=ctx.uparam(u), msg=f"{n} Kernzeit(en) eingetragen"))
 
 
 def absence_set(ctx):
@@ -666,7 +709,6 @@ def absence_set(ctx):
     span = (u["id"], d.isoformat(), to.isoformat())
     taken = {r["day"] for r in con.execute("SELECT day FROM absences WHERE user_id=? AND cancelled=0 AND day BETWEEN ? AND ?", span)}
     worked = {r["day"] for r in con.execute("SELECT day FROM entries WHERE user_id=? AND cancelled=0 AND day BETWEEN ? AND ?", span)}
-    worked |= {r["day"] for r in con.execute("SELECT day FROM stamps WHERE user_id=?", (u["id"],))}   # läuft gerade ein Stempel?
     closed = {r["day"] for r in con.execute("SELECT day FROM closures WHERE day BETWEEN ? AND ?", span[1:])}
     if to == d:   # ein einzelner Tag: genaue Rückmeldung
         k = d.isoformat()
@@ -677,8 +719,8 @@ def absence_set(ctx):
         if k in taken:
             back(ctx, u, d, err="Für diesen Tag ist schon eine Abwesenheit eingetragen")
         if k in worked:
-            back(ctx, u, d, err="Für diesen Tag sind schon Zeiten eingetragen oder es ist eingestempelt. "
-                                "Bitte zuerst stornieren bzw. den Stempel verwerfen (nur ganze Tage möglich).")
+            back(ctx, u, d, err="Für diesen Tag sind schon Zeiten eingetragen. "
+                                "Bitte zuerst stornieren (nur ganze Tage möglich).")
     possible = [x for x in calc.daterange(d, to) if p.is_workday(x) and x.isoformat() not in closed]
     if not possible:      # nur Wochenende, freie Tage, Feiertage
         back(ctx, u, d, err="Im gewählten Zeitraum liegt kein Arbeitstag")
@@ -718,20 +760,17 @@ def day_table(ctx, u, ds, sums):
     rows = []
     for x in ds:
         cls = "" if x.workday or x.blocks else "off"
+        breaks = x.breaks + x.pause
         rows.append(f'<tr class="{cls}"><td><a href="{url("/tag", d=x.date.isoformat(), u=up)}">{dstr(x.date, True)}</a></td>'
-                    f'<td>{times_text(x)}</td><td class="n">{fmt(x.kern) if x.kern else ""}</td>'
-                    f'<td class="n">{fmt(x.vz) if x.vz else ""}</td>'
-                    f'<td class="n">{fmt(x.mehr + x.fortbildung) if x.mehr + x.fortbildung else ""}</td>'
-                    f'<td class="n">{"−" + fmt(x.pause) if x.pause else ""}</td>'
+                    f'<td>{times_text(x)}</td>'
+                    f'<td class="n">{fmt(breaks) if breaks else ""}</td>'
                     f'<td class="n">{fmt(x.credit) if x.credit else ""}</td>'
                     f'<td class="n"><b>{fmt(x.ist)}</b></td><td class="n">{fmt(x.soll)}</td><td class="n">{signed(x.diff)}</td></tr>')
     t = sums
-    return f"""<div class="scroll"><table><tr><th>Tag</th><th>Zeiten</th><th class="n">Kernzeit</th><th class="n">Verf.-Zeit</th>
-<th class="n">Mehrarbeit / Fortb.</th><th class="n">Pause</th><th class="n">Gutschrift</th><th class="n">Ist</th><th class="n">Soll</th><th class="n">+/−</th></tr>
-{"".join(rows)}<tr class="sum"><td colspan="2">Summe</td><td class="n">{fmt(t["kern"])}</td><td class="n">{fmt(t["vz"])}</td>
-<td class="n">{fmt(t["mehr"] + t["fortbildung"])}</td><td class="n">{"−" + fmt(t["pause"]) if t["pause"] else ""}</td>
-<td class="n">{fmt(t["credit"])}</td><td class="n">{fmt(t["ist"])}</td><td class="n">{fmt(t["soll"])}</td><td class="n">{signed(t["diff"])}</td></tr></table></div>
-<p class="muted">K = Kernzeit, VZ = Verfügungszeit, M = Mehrarbeit/Vertretung, FB = Fortbildung</p>"""
+    return f"""<div class="scroll"><table><tr><th>Tag</th><th>Zeiten</th><th class="n">Pausen</th>
+<th class="n">Gutschrift</th><th class="n">Ist</th><th class="n">Soll</th><th class="n">+/−</th></tr>
+{"".join(rows)}<tr class="sum"><td colspan="2">Summe</td><td class="n">{fmt(t["breaks"] + t["pause"])}</td>
+<td class="n">{fmt(t["credit"])}</td><td class="n">{fmt(t["ist"])}</td><td class="n">{fmt(t["soll"])}</td><td class="n">{signed(t["diff"])}</td></tr></table></div>"""
 
 
 def view_week(ctx):
@@ -742,22 +781,18 @@ def view_week(ctx):
     t = calc.total(ds)
     left = max(0, t["soll"] - t["ist"])
     own = u["id"] == ctx.user["id"]
-    todo = any(x.open and x.date <= ctx.today for x in ds)
-    confirm = (f'<form method="post" action="/woche/bestaetigen" class="noprint">{hidden(ctx, u, d)}'
-               '<button class="primary">✓ Kernzeiten der offenen Tage bestätigen</button></form>') if todo and ctx.can_write(u) else ""
+    kw = mon.isocalendar()[1]
     body = f"""{person_banner(ctx, u)}<div class="row between noprint" style="margin-bottom:.6rem">
 <a class="btn" href="{url('/woche', d=(mon - timedelta(days=7)).isoformat(), u=up)}">◀ Woche zurück</a>
 <a class="btn" href="{url('/woche', d=(mon + timedelta(days=7)).isoformat(), u=up)}">Woche vor ▶</a></div>
-<h1>Woche {mon.isocalendar()[1]}: {mon.day}.{mon.month}. – {dstr(week[-1]).split(", ")[1]} · {E(u["name"])}</h1>
+<h1>Woche {kw}: {mon.day}.{mon.month}. – {dstr(week[-1]).split(", ")[1]} · {E(u["name"])}</h1>
 <div class="cards">
-<div class="stat"><small>Kernzeit Ist</small><b>{fmt(t["kern"])}</b></div>
-<div class="stat"><small>Verfügungszeit Ist / Soll</small><b>{fmt(t["vz"])}</b> <span class="muted">/ {fmt(p.vz_target(week))}</span></div>
 <div class="stat"><small>Wochen-Ist</small><b>{fmt(t["ist"])}</b></div>
 <div class="stat"><small>Wochensoll</small><b>{fmt(t["soll"])}</b></div>
 <div class="stat"><small>Differenz</small><b>{signed(t["diff"])}</b></div>
 <div class="stat"><small>{"Das muss ich noch machen" if own else "Noch offen in dieser Woche"}</small><b>{fmt(left)}</b></div></div>
-<div class="card">{day_table(ctx, u, ds, t)}{confirm}</div>"""
-    return page(ctx, "Woche", body, "/woche")
+<div class="card">{day_table(ctx, u, ds, t)}</div>"""
+    return page(ctx, "Woche", body, "/woche", print_name=f'Woche {mon.isocalendar()[0]}-KW{kw:02d} {u["name"]}')
 
 
 def month_data(con, u, y, m, p):
@@ -806,7 +841,6 @@ def view_month(ctx):
         period = f'<div class="hint">Die Erfassung endet am {p.end_date.strftime("%d.%m.%Y")}.</div>'
     body = f"""{person_banner(ctx, u)}<div class="row between noprint" style="margin-bottom:.6rem">
 <a class="btn" href="{url('/monat', y=py, m=pm, u=up)}">◀ Monat zurück</a>
-<button class="primary" onclick="window.print()">Drucken / als PDF speichern</button>
 <a class="btn" href="{url('/monat', y=ny, m=nm, u=up)}">Monat vor ▶</a></div>
 <h1>Monatsbogen {calc.MONTHS[m - 1]} {y} · {E(u["name"])}</h1>
 <p class="muted">{plan_info}</p>{period}
@@ -819,7 +853,7 @@ def view_month(ctx):
 <div class="card">{day_table(ctx, u, ds, t)}</div>
 <div class="card"><h2>Urlaub {y}</h2>Anspruch {u["vacation"]} Tage · genommen/eingetragen {taken} · verbleibend <b>{u["vacation"] - taken}</b></div>
 <p class="printonly">Datum, Unterschrift Mitarbeiter/in: ______________________ &nbsp; Leitung: ______________________</p>"""
-    return page(ctx, "Monat", body, "/monat")
+    return page(ctx, "Monat", body, "/monat", print_name=f'Monatsbogen {y}-{m:02d} {u["name"]}')
 
 
 # ---------- Leitung / Träger ----------
@@ -843,7 +877,7 @@ def view_overview(ctx):
                     f'<td class="n">{fmt(plan.base + plan.vz)}</td><td class="n">{plan.target_text()}</td><td class="n">{signed(bal)}</td>'
                     f'<td>{"<span class=badge>Gesprächsbedarf (ab +40:00)</span>" if flag else ""}'
                     f'{f" {n_open} Tage offen" if n_open else ""}</td>'
-                    f'<td><a href="{url("/tag", u=me)}">Tag</a> · <a href="{url("/woche", u=me)}">Woche</a> · '
+                    f'<td class="noprint"><a href="{url("/tag", u=me)}">Tag</a> · <a href="{url("/woche", u=me)}">Woche</a> · '
                     f'<a href="{url("/monat", u=me)}">Monat</a></td></tr>')
     warn = ""
     clash = ctx.con.execute(
@@ -855,10 +889,10 @@ def view_overview(ctx):
             f'{E(r["name"])}, {date.fromisoformat(r["day"]).strftime("%d.%m.%Y")}</a>' for r in clash)
         warn = ('<div class="hint">An diesen Tagen stehen Abwesenheit <b>und</b> Arbeitszeit zugleich (aus einem älteren '
                 f'Programmstand) – dort zählt beides. Bitte eines von beiden zurücknehmen bzw. stornieren: {links}</div>')
-    body = f"""<h1>Übersicht aller Mitarbeitenden</h1>{warn}<div class="card"><div class="scroll"><table>
-<tr><th>Name</th><th class="n">Wochensoll</th><th class="n">Tagessoll</th><th class="n">Saldo (Stand heute)</th><th>Hinweis</th><th>Ansehen</th></tr>
+    body = f"""<h1>Übersicht aller Mitarbeitenden</h1><p class="printonly">Stand {ctx.today.strftime("%d.%m.%Y")}</p>{warn}<div class="card"><div class="scroll"><table>
+<tr><th>Name</th><th class="n">Wochensoll</th><th class="n">Tagessoll</th><th class="n">Saldo (Stand heute)</th><th>Hinweis</th><th class="noprint">Ansehen</th></tr>
 {"".join(rows)}</table></div></div>"""
-    return page(ctx, "Übersicht", body, "/leitung")
+    return page(ctx, "Übersicht", body, "/leitung", print_name=f"Übersicht {ctx.today.isoformat()}")
 
 
 AUDIT_PAGE = 200
@@ -889,11 +923,15 @@ def view_audit(ctx):
              if (pg + 1) * AUDIT_PAGE < total else "")
     pager = (f'<div class="row between noprint" style="margin:.6rem 0"><span>{newer}</span>'
              f'<span class="muted">Einträge {first}–{pg * AUDIT_PAGE + len(rows)} von {total} (neueste zuerst)</span><span>{older}</span></div>')
-    body = f"""<h1>Änderungsprotokoll</h1><form method="get" class="row noprint" style="margin-bottom:.8rem">
+    who = names.get(int(uid)) if uid.isdigit() else None
+    shown = f'Betrifft: {E(who)} · ' if who else ""
+    body = f"""<h1>Änderungsprotokoll</h1><p class="printonly">{shown}Einträge {first}–{pg * AUDIT_PAGE + len(rows)} von {total}, Stand {ctx.today.strftime("%d.%m.%Y")}</p>
+<form method="get" class="row noprint" style="margin-bottom:.8rem">
 <select name="u" onchange="this.form.submit()" style="max-width:300px">{opts}</select></form>{pager}
 <div class="card"><div class="scroll"><table><tr><th>Wann</th><th>Wer</th><th>Betrifft</th><th>Tag</th><th>Was</th><th>Alter Wert</th><th>Neuer Wert</th></tr>
 {trs or '<tr><td colspan="7" class="muted">Keine Einträge.</td></tr>'}</table></div></div>{pager}"""
-    return page(ctx, "Protokoll", body, "/protokoll")
+    return page(ctx, "Protokoll", body, "/protokoll",
+                print_name=f"Änderungsprotokoll {ctx.today.isoformat()}" + (f" {who}" if who else ""))
 
 
 def view_export(ctx):
@@ -916,12 +954,14 @@ def export_entries(ctx):
     ctx.need("leitung", "traeger")
     rows = []
     for r in ctx.con.execute("SELECT u.name, e.* FROM entries e JOIN users u ON u.id=e.user_id ORDER BY u.name, e.day, e.start"):
-        rows.append([csv_safe(r["name"]), r["day"], calc.KINDS[r["kind"]], fmt(r["start"]), fmt(r["end"]),
-                     fmt(r["end"] - r["start"]), csv_safe(r["note"]), "storniert" if r["cancelled"] else "aktiv"])
+        ps = calc.pauses_from_text(r["pauses"])
+        work = sum(b - a for a, b in calc.segments(r["start"], r["end"], ps))
+        rows.append([csv_safe(r["name"]), r["day"], "Arbeitszeit", fmt(r["start"]), fmt(r["end"]), pauses_text(ps),
+                     fmt(work), "storniert" if r["cancelled"] else "aktiv"])
     for r in ctx.con.execute("SELECT u.name, a.* FROM absences a JOIN users u ON u.id=a.user_id ORDER BY u.name, a.day"):
         rows.append([csv_safe(r["name"]), r["day"], calc.ABSENCES[r["kind"]], "", "", "", "", "storniert" if r["cancelled"] else "aktiv"])
     rows.sort(key=lambda x: (x[0], x[1]))     # stabil: innerhalb eines Tages bleibt die Reihenfolge nach Uhrzeit
-    return csv_response("zeiten.csv", ["Name", "Datum", "Art", "Von", "Bis", "Dauer", "Bemerkung", "Status"], rows)
+    return csv_response("zeiten.csv", ["Name", "Datum", "Art", "Beginn", "Ende", "Pausen", "Arbeitszeit", "Status"], rows)
 
 
 def export_balances(ctx):
@@ -1188,8 +1228,7 @@ def person_store(ctx, old, p_old):
     if old:
         lo, hi = con.execute(
             "SELECT MIN(day), MAX(day) FROM (SELECT day FROM entries WHERE user_id=? AND cancelled=0 "
-            "UNION ALL SELECT day FROM absences WHERE user_id=? AND cancelled=0 "
-            "UNION ALL SELECT day FROM stamps WHERE user_id=?)", (uid, uid, uid)).fetchone()
+            "UNION ALL SELECT day FROM absences WHERE user_id=? AND cancelled=0)", (uid, uid)).fetchone()
         nice = lambda iso: date.fromisoformat(iso).strftime("%d.%m.%Y")
         if lo and start.isoformat() != old["start_date"] and start.isoformat() > lo:
             raise FormError(f"Vor dem neuen Beginn sind schon Zeiten eingetragen (frühester Tag: {nice(lo)}). "
@@ -1198,7 +1237,7 @@ def person_store(ctx, old, p_old):
             if leaving:
                 raise FormError(f"Nach heute sind schon Zeiten eingetragen (letzter Tag: {nice(hi)}). Bitte diese zuerst "
                                 "stornieren oder bei „Erfassung bis“ den letzten Tag eintragen, der zählen soll", "end_date")
-            raise FormError(f"Nach dem neuen Ende sind schon Zeiten eingetragen oder es ist eingestempelt (letzter Tag: {nice(hi)}). "
+            raise FormError(f"Nach dem neuen Ende sind schon Zeiten eingetragen (letzter Tag: {nice(hi)}). "
                             "Diese würden nicht mehr mitzählen", "end_date")
         if not old["active"] and active and end and end <= ctx.today and end.isoformat() == old["end_date"]:
             raise FormError(f"Die Person ist wieder aktiv, aber die Erfassung endet am {end.strftime('%d.%m.%Y')}. "
@@ -1461,7 +1500,8 @@ MAIL_FIELDS = {"on": ("mail_on", ""), "leitung": ("mail_leitung", ""), "time": (
 
 def view_settings(ctx, mail=None, err=None, bad=()):
     """mail/err/bad: nach einem Eingabefehler im E-Mail-Formular die abgeschickten Werte, Meldung, falsche Felder."""
-    ctx.need("leitung")
+    if ctx.user["role"] != "leitung":            # alle anderen sehen hier nur das eigene Passwort
+        return page(ctx, "Einstellungen", f'<div class="col slim"><h1>Einstellungen</h1>{password_card()}</div>', "/einstellungen")
     con = ctx.con
     g = lambda k, default="": db.get_setting(con, k, default)
     mv = {name: (mail.get(name, "") if mail is not None else g(key, default)) for name, (key, default) in MAIL_FIELDS.items()}
@@ -1476,7 +1516,7 @@ def view_settings(ctx, mail=None, err=None, bad=()):
                    (("starttls", "STARTTLS (üblich, Port 587)"), ("ssl", "SSL/TLS (Port 465)"), ("none", "unverschlüsselt (nur intern)")))
     merr = f'<div class="err">Fehler beim letzten Versand: {E(g("mail_last_error"))}</div>' if g("mail_last_error") else ""
     mlast = (f'<p class="muted">Letzter Lauf: {E(g("mail_last_run"))} – {E(g("mail_last_result"))}</p>' if g("mail_last_run") else "")
-    body = f"""<h1>Einstellungen</h1>
+    body = f"""<div class="col"><h1>Einstellungen</h1>{password_card()}
 <form method="post" action="/einstellungen/pause" class="card"><h2>Pausenregel</h2>
 <p>Immer gültig: Bei mehr als 6:00 Stunden ohne Unterbrechung von mindestens 30 Minuten werden 30 Minuten abgezogen.</p>
 <label class="check"><input type="checkbox" name="on" value="1" {"checked" if p45 else ""}> Zusätzlich: bei mehr als 9:00 Stunden 45 Minuten Pause</label>
@@ -1518,7 +1558,7 @@ eine E-Mail – wenn bei der Person eine E-Mail-Adresse hinterlegt ist (Seite �
 <p class="muted">Schaltet sich von selbst aus, sobald jemand ein Passwort ändert.</p>
 <button class="primary">Speichern</button></form>"""
     flash = ("err", err + " – bitte das markierte Feld prüfen. Die E-Mail-Einstellungen wurden noch nicht gespeichert.") if err else None
-    return page(ctx, "Einstellungen", body, "/einstellungen", flash=flash)
+    return page(ctx, "Einstellungen", body + "</div>", "/einstellungen", flash=flash)
 
 
 def settings_pause(ctx):
@@ -1672,12 +1712,11 @@ def settings_mail_now(ctx):
 
 ROUTES = {
     ("GET", "/"): home, ("GET", "/login"): login_form, ("POST", "/login"): login, ("POST", "/logout"): logout,
+    ("POST", "/darstellung"): theme_set,
     ("GET", "/passwort"): password_form, ("POST", "/passwort"): password_save,
     ("GET", "/tag"): view_day, ("GET", "/woche"): view_week, ("GET", "/monat"): view_month,
     ("POST", "/eintrag/neu"): entry_new, ("POST", "/eintrag/aendern"): entry_edit, ("POST", "/eintrag/storno"): entry_cancel,
-    ("POST", "/kern/bestaetigen"): kern_confirm, ("POST", "/woche/bestaetigen"): week_confirm,
     ("POST", "/abwesenheit/setzen"): absence_set, ("POST", "/abwesenheit/storno"): absence_cancel,
-    ("POST", "/stempel/ein"): stamp_in, ("POST", "/stempel/aus"): stamp_out, ("POST", "/stempel/verwerfen"): stamp_discard,
     ("GET", "/leitung"): view_overview, ("GET", "/protokoll"): view_audit, ("GET", "/export"): view_export,
     ("GET", "/export/zeiten.csv"): export_entries, ("GET", "/export/salden.csv"): export_balances,
     ("GET", "/mitarbeitende"): view_people, ("GET", "/mitarbeitende/bearbeiten"): view_person_form,
@@ -1689,8 +1728,8 @@ ROUTES = {
     ("POST", "/einstellungen/mail"): settings_mail_save, ("POST", "/einstellungen/mailtest"): settings_mail_test,
     ("POST", "/einstellungen/mailjetzt"): settings_mail_now, ("POST", "/einstellungen/hinweis"): settings_hint,
 }
-PUBLIC = {"/login"}
-TRAEGER_POST = {"/logout", "/passwort"}   # Träger: sonst nur lesend (F03)
+PUBLIC = {"/login", "/darstellung"}
+TRAEGER_POST = {"/logout", "/passwort", "/darstellung"}   # Träger: sonst nur lesend (F03)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -1760,6 +1799,10 @@ class Handler(BaseHTTPRequestHandler):
         con = db.connect()
         ctx = Ctx(con, q, form, date.today())
         ctx.ip = self.client_address[0]
+        ctx.here = self.path
+        theme = re.search(r"(?:^|;\s*)theme=(hell|dunkel)(?:;|$)", self.headers.get("Cookie", ""))
+        if theme:
+            ctx.theme = theme.group(1)
         try:
             sid = re.search(r"(?:^|;\s*)sid=([A-Za-z0-9_-]+)", self.headers.get("Cookie", ""))
             if sid:
@@ -1942,7 +1985,7 @@ def main():
     if first_pw:
         print("Leere Datenbank angelegt (ohne Beispieldaten).\n"
               f"  Erstes Konto:  Benutzer  leitung   Passwort  {first_pw}\n"
-              "  Bitte gleich anmelden, das Passwort ändern und unter \"Mitarbeitende\" die eigenen Angaben eintragen.\n"
+              "  Bitte gleich anmelden, unter \"Einstellungen\" das Passwort ändern und unter \"Mitarbeitende\" die eigenen Angaben eintragen.\n"
               "  Dieses Passwort wird nur jetzt angezeigt.", flush=True)
     if not args.no_jobs:
         jobs.start()

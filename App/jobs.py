@@ -143,9 +143,6 @@ def reminder_messages(con, today):
     until = today + timedelta(days=1)
     for u in con.execute("SELECT * FROM users WHERE active=1 AND role!='traeger' ORDER BY name").fetchall():
         missing = db.open_days(con, u, until)
-        if missing and missing[-1] == today and con.execute(
-                "SELECT 1 FROM stamps WHERE user_id=? AND day=?", (u["id"], today.isoformat())).fetchone():
-            missing = missing[:-1]          # ist gerade eingestempelt: heute fehlt nichts
         if not missing:
             continue
         summary.append(f"{u['name']}: {len(missing)} Tag(e) offen – "

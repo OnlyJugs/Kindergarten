@@ -37,7 +37,7 @@ Stattdessen:
 1. App beenden und `kita.db` umbenennen (z. B. in `kita-beispiel.db`) oder wegschieben.
 2. Einmal mit `python app.py --leer` starten. Die App legt eine leere Datenbank an – ohne Beispieldaten, nur mit dem Konto
    `leitung` – und zeigt dessen Startpasswort **einmalig** im Fenster an.
-3. Anmelden, oben rechts das Passwort ändern, unter *Mitarbeitende* die eigenen Angaben (Name, Arbeitszeit, Dienstplan)
+3. Anmelden, unter *Einstellungen* das Passwort ändern, unter *Mitarbeitende* die eigenen Angaben (Name, Arbeitszeit, Dienstplan)
    eintragen und die echten Mitarbeitenden neu anlegen. Danach wie gewohnt mit `start-netz.bat` starten.
 
 `--leer` überschreibt nie etwas: Stehen in `kita.db` schon Daten, bricht der Start mit einem Hinweis ab.
@@ -56,11 +56,11 @@ Stattdessen:
 - **Jemand hört auf:** Haken „Aktiv“ entfernen bzw. „Erfassung bis“ eintragen. Ab dem Folgetag entsteht kein Soll mehr,
   der Saldo bleibt stehen, die Daten bleiben für Protokoll und Export erhalten. Stehen danach noch Zeiten, fragt die App nach.
   (Wer schon vor dem Update deaktiviert war, bekommt beim Update automatisch ein „Erfassung bis“ – siehe Protokoll, bitte prüfen.)
-- **Vergessen auszustempeln:** Die Leitung sieht den offenen Stempel auf der Tagesseite der Person und kann ihn verwerfen.
 - **Monatssalden (CSV):** Der laufende Monat zählt nur bis heute (Spalte „Stand“), wie der Saldo in der Übersicht.
 - **45-Minuten-Pause über 9 Stunden:** ausgeschaltet, bis die Rückfrage R04 geklärt ist; einschaltbar unter
   *Einstellungen → Pausenregel* ab einem Stichtag (frühere Tage werden nicht umgerechnet).
 - **Abwesenheit und Arbeitszeit** am selben Tag schließen sich aus: erst die Abwesenheit zurücknehmen, dann Zeiten eintragen.
+- **Hell oder dunkel:** oben rechts auf das Symbol (Halbkreis, Sonne oder Mond) tippen und „Automatisch“ (wie am Gerät eingestellt), „Hell“ oder „Dunkel“ wählen. Die Wahl gilt für dieses Gerät und diesen Browser, auch auf der Anmeldeseite. Ausdrucke und PDFs sind immer hell.
 
 ## Verschlüsselung (HTTPS)
 

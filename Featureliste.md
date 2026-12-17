@@ -22,10 +22,10 @@ Priorität in Klammern: **M** = Muss, **S** = Soll, **K** = Kann.
 - [x] Ende der Erfassung („Erfassung bis“ / Austritt): danach kein Soll mehr, Saldo bleibt stehen; Zeiten außerhalb zählen nicht
 
 ## Zeiterfassung
-- [x] F09 (M) Kernzeit aus dem Dienstplan vorbelegt – mit einem Klick bestätigen
-- [x] F10 (M) Freie Zeitblöcke eintragen (Datum, Von, Bis, Art: Verfügungszeit / Mehrarbeit-Vertretung / Fortbildung, Bemerkung)
+- [ ] F09 (M) Kernzeit aus dem Dienstplan vorbelegt – entfernt (17.12.2026): erfasst wird nur noch Beginn, Ende und Pausen
+- [x] F10 (M) Arbeitszeit eintragen: Beginn, Ende und beliebig viele Pausen dazwischen (geändert 17.12.2026: keine Art, keine Bemerkung mehr)
 - [x] F11 (M) Mehrere Zeitblöcke pro Tag
-- [x] F12 (M) Vorbelegte Kernzeit anpassen („Andere Zeit“ bzw. Eintrag ändern)
+- [x] F12 (M) Eintrag ändern (Beginn, Ende, Pausen)
 - [x] F13 (M) Rückwirkende Einträge, Saldo und Übertrag werden automatisch neu berechnet
 - [x] F14 (M) Eingabeprüfung: Ende nach Beginn, keine Überschneidungen am selben Tag
 - [x] „Ganze Woche bestätigen“ (Kernzeiten aller offenen Tage einer Woche auf einmal)
@@ -45,7 +45,7 @@ Priorität in Klammern: **M** = Muss, **S** = Soll, **K** = Kann.
 - [x] Feiertage eines Jahres automatisch vorschlagen (16 Bundesländer; Warnung, wenn an dem Tag schon Zeiten stehen)
 
 ## Berechnung und Übersicht
-- [x] F21 (M) Wochenübersicht: Kernzeit Ist, VZ Ist/Soll, Wochen-Ist, Wochensoll, Differenz
+- [x] F21 (M) Wochenübersicht: Wochen-Ist, Wochensoll, Differenz, Pausen (geändert 17.12.2026: ohne Kernzeit/VZ-Aufteilung)
 - [x] F22 (M) Monatsübersicht: Übertrag Vormonat, Ist, Soll, Differenz, neuer Saldo
 - [x] F23 (M) Saldo läuft ohne Zurücksetzen über Monats- und Jahresgrenzen
 - [x] F24 (M) Alle Zeiten im Format Stunden:Minuten
@@ -63,15 +63,14 @@ Priorität in Klammern: **M** = Muss, **S** = Soll, **K** = Kann.
 ## Zusatzfunktionen
 - [x] F31 (K) Urlaubsübersicht: Anspruch, genommen, verbleibend
 - [x] F32 (K) Wochenansicht „Das habe ich gearbeitet – das muss ich noch machen“
-- [x] F33 (K) Ein-/Ausstempeln per Button (auf der Startseite; versehentliches Einstempeln lässt sich verwerfen,
-      einen vergessenen Stempel kann auch die Leitung verwerfen)
+- [ ] F33 (K) Ein-/Ausstempeln per Button – entfernt (17.12.2026): Zeiten werden nur noch über „Zeit eintragen“ (Von/Bis) erfasst
 - [x] F34 (K) Hinweis auf vergangene Arbeitstage ohne Eintrag (in der App, keine Push-Nachricht)
 - [x] F34a Erinnerung per E-Mail an Mitarbeitende und Übersicht an die Leitung (SMTP-Postfach in den Einstellungen)
 - [ ] F34b Push-Nachricht aufs Handy – bewusst nicht umgesetzt: läuft technisch immer über Google/Apple und widerspricht NF05 („keine Cloud“)
 - [x] F35 (K) CSV-Export aller Daten für den Träger (Monatssalden: laufender Monat mit Stand von heute)
 
 ## Nicht-funktionale Anforderungen
-- [x] NF01 (M) Normaler Tag in ≤ 5 Klicks (Kernzeit bestätigen + 1 VZ-Block auf der Startseite)
+- [x] NF01 (M) Normaler Tag in ≤ 5 Klicks (Beginn, Ende, Pause eintragen auf der Startseite)
 - [x] NF02 (S) Deutsche, einfache Oberfläche, große Schaltflächen, Monatsbogen wie der Papierbogen
 - [x] NF03 (M) Responsives Layout ab 360 px (Smartphone, Tablet, PC)
 - [x] NF04 (M) Keine Lizenzkosten – nur Python-Standardbibliothek und SQLite

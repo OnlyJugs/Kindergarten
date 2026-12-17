@@ -30,7 +30,7 @@ CREATE TABLE IF NOT EXISTS plan_days(
 CREATE TABLE IF NOT EXISTS entries(
   id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, day TEXT NOT NULL,
   start INTEGER NOT NULL, end INTEGER NOT NULL, kind TEXT NOT NULL,
-  note TEXT NOT NULL DEFAULT '', cancelled INTEGER NOT NULL DEFAULT 0);
+  note TEXT NOT NULL DEFAULT '', cancelled INTEGER NOT NULL DEFAULT 0, pauses TEXT NOT NULL DEFAULT '');
 CREATE INDEX IF NOT EXISTS entries_user_day ON entries(user_id, day);
 CREATE TABLE IF NOT EXISTS absences(
   id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, day TEXT NOT NULL, kind TEXT NOT NULL,
@@ -42,7 +42,6 @@ CREATE TABLE IF NOT EXISTS audit(
   day TEXT, action TEXT NOT NULL, old TEXT NOT NULL DEFAULT '', new TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, user_id INTEGER NOT NULL, created TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS stamps(user_id INTEGER PRIMARY KEY, day TEXT NOT NULL, start INTEGER NOT NULL, kind TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS login_fails(key TEXT NOT NULL, at TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS login_fails_key ON login_fails(key, at);
 """
@@ -136,9 +135,11 @@ def log(con, by_id, user_id, day, action, old="", new=""):
                  day.isoformat() if isinstance(day, date) else day, action, old, new))
 
 
-def describe(start, end, kind, note=""):
-    text = f"{calc.fmt(start)}–{calc.fmt(end)} {calc.KINDS[kind]}"
-    return f"{text} ({note})" if note else text
+def describe(start, end, pauses=""):
+    """Text fürs Protokoll, z. B. '8:00–16:30, Pause 12:00–12:30'."""
+    ps = calc.pauses_from_text(pauses) if isinstance(pauses, str) else pauses
+    text = f"{calc.fmt(start)}–{calc.fmt(end)}"
+    return text + (", Pause " + ", ".join(f"{calc.fmt(a)}–{calc.fmt(b)}" for a, b in ps) if ps else "")
 
 
 # ---------- Laden / Rechnen ----------
@@ -184,9 +185,9 @@ def days(con, u, first, last, p=None):
     p = p or person(con, u)
     a, b = first.isoformat(), last.isoformat()
     blocks, absent = {}, {}
-    for r in con.execute("SELECT day,start,end,kind,note FROM entries WHERE user_id=? AND cancelled=0 "
+    for r in con.execute("SELECT day,start,end,pauses FROM entries WHERE user_id=? AND cancelled=0 "
                          "AND day BETWEEN ? AND ?", (u["id"], a, b)):
-        blocks.setdefault(r["day"], []).append((r["start"], r["end"], r["kind"], r["note"]))
+        blocks.setdefault(r["day"], []).append((r["start"], r["end"], calc.pauses_from_text(r["pauses"])))
     for r in con.execute("SELECT day,kind FROM absences WHERE user_id=? AND cancelled=0 "
                          "AND day BETWEEN ? AND ?", (u["id"], a, b)):
         absent[r["day"]] = r["kind"]
@@ -245,7 +246,8 @@ def init(demo=True):
     con = connect()
     tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     cols = {r[1] for r in con.execute("PRAGMA table_info(users)")}
-    if "users" in tables and ("schedule" in tables or not {"email", "end_date"} <= cols):
+    entry_cols = {r[1] for r in con.execute("PRAGMA table_info(entries)")}
+    if "users" in tables and ("schedule" in tables or not {"email", "end_date"} <= cols or "pauses" not in entry_cols):
         # älterer Stand: vor jeder Umstellung eine Sicherung ablegen
         backup_to(os.path.join(default_backup_dir(), f"kita-vor-update-{datetime.now():%Y%m%d-%H%M%S}.db"))
     con.executescript(SCHEMA)
@@ -275,6 +277,9 @@ def first_account(con):
 def migrate(con):
     """Ältere Stände umstellen: Dienstplan mit Stichtag (plans/plan_days), E-Mail-Feld, Austrittsdatum."""
     tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    if "pauses" not in {r[1] for r in con.execute("PRAGMA table_info(entries)")}:
+        # Einträge sind jetzt Beginn, Ende und Pausen (keine Art/Bemerkung mehr); alte Einträge bleiben, wie sie sind
+        con.execute("ALTER TABLE entries ADD COLUMN pauses TEXT NOT NULL DEFAULT ''")
     cols = {r[1] for r in con.execute("PRAGMA table_info(users)")}
     for col in ("email", "end_date"):
         if col not in cols:

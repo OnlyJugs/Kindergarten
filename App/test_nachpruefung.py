@@ -12,7 +12,7 @@ import sys
 import unittest
 from datetime import date, datetime, timedelta
 from unittest import mock
-from urllib.parse import quote
+from urllib.parse import unquote, quote
 
 from test_app import PW, TMP, Base, Client   # setzt KITA_DB auf eine Wegwerf-Datenbank
 
@@ -42,11 +42,11 @@ class Rechnen(unittest.TestCase):
         plan = calc.Plan(date(2026, 10, 1), 25 * H, 120, {i: (480, 780) for i in range(5)})
         p = calc.Person(plans=[plan], start_date=date(2026, 10, 7), end_date=date(2026, 10, 30))
         for d in (date(2026, 10, 5), date(2026, 11, 2)):
-            day = calc.compute_day(p, d, [(480, 900, "kern")])
+            day = calc.compute_day(p, d, [(480, 900)])
             self.assertEqual((day.ist, day.soll, day.diff, day.pause), (0, 0, 0, 0), d)
             self.assertEqual(len(day.blocks), 1)                         # bleibt sichtbar, zählt aber nicht
-        inside = calc.compute_day(p, date(2026, 10, 7), [(480, 900, "kern")])
-        self.assertEqual((inside.kern, inside.pause, inside.ist), (420, 30, 390))
+        inside = calc.compute_day(p, date(2026, 10, 7), [(480, 900)])
+        self.assertEqual((inside.work, inside.pause, inside.ist), (420, 30, 390))
 
 
 class Dienstplan(Base):
@@ -150,45 +150,6 @@ class Austritt(Base):
         self.assertIn("Gespeichert", lead.post("/mitarbeitende/speichern", **dict(form, end_date=""))[1])
         self.assertEqual(tuple(self.row()), (1, ""))
 
-    def test_stempel_und_ende_der_erfassung(self):
-        lead, c, uid, today = self.client("leitung"), self.client("zweig"), self.uid("zweig"), date.today()
-        yesterday = (today - timedelta(days=1)).isoformat()
-        with mock.patch.object(app, "now_minutes", return_value=14 * H):
-            self.assertIn("Eingestempelt", c.post("/stempel/ein", kind="vz")[1])
-        # Ende vor dem Tag des offenen Stempels: wird abgelehnt
-        body = lead.post("/mitarbeitende/speichern", **dict(ZWEIG, id=uid, end_date=yesterday))[2]
-        self.assertIn("es ist eingestempelt", body)
-        self.assertEqual(self.row("zweig")["end_date"], "")
-        # steht das Ende trotzdem schon (älterer Stand), entsteht beim Ausstempeln kein Eintrag außerhalb der Erfassung
-        self.sql("UPDATE users SET end_date=? WHERE id=?", yesterday, uid)
-        with mock.patch.object(app, "now_minutes", return_value=15 * H):
-            loc = c.post("/stempel/aus")[1]
-        self.assertIn("bitte den Stempel verwerfen", loc)
-        self.assertEqual(self.sql("SELECT COUNT(*) n FROM entries WHERE user_id=? AND day=? AND start=?",
-                                  uid, today.isoformat(), 14 * H)[0]["n"], 0)
-        self.sql("UPDATE users SET end_date='' WHERE id=?", uid)
-
-    def test_leitung_verwirft_fremden_stempel(self):
-        lead, c, uid, today = self.client("leitung"), self.client("gruen"), self.uid("gruen"), date.today()
-        workday = self.day("gruen", today).workday
-        self.sql("DELETE FROM entries WHERE user_id=? AND day=?", uid, today.isoformat())
-        with mock.patch.object(app, "now_minutes", return_value=7 * H + 30):
-            self.assertIn("Eingestempelt", c.post("/stempel/ein", kind="kern")[1])
-        page = lead.get(f"/tag?u={uid}")[2]
-        self.assertIn("eingestempelt und noch nicht ausgestempelt", page)
-        self.assertIn("Stempel verwerfen", page)
-        if workday:
-            self.assertIn("eingestempelt", lead.post("/abwesenheit/setzen", u=uid, d=today, kind="krank")[1])
-        self.assertEqual(self.client("zweig").post("/stempel/verwerfen", u=uid)[0], 403)        # andere Mitarbeitende nicht
-        self.assertEqual(len(self.sql("SELECT 1 FROM stamps WHERE user_id=?", uid)), 1)
-        self.assertIn("Stempel verworfen", lead.post("/stempel/verwerfen", u=uid, d=today)[1])
-        self.assertEqual(len(self.sql("SELECT 1 FROM stamps WHERE user_id=?", uid)), 0)
-        log = self.sql("SELECT * FROM audit WHERE user_id=? ORDER BY id DESC", uid)[0]
-        self.assertEqual((log["action"], log["by_id"], log["old"]), ("Stempel verworfen", self.uid("leitung"), "eingestempelt um 7:30"))
-        if workday:
-            self.assertIn("Krankheit eingetragen", lead.post("/abwesenheit/setzen", u=uid, d=today, kind="krank")[1])
-        self.assertNotIn("noch nicht ausgestempelt", lead.get(f"/tag?u={uid}")[2])
-
     def test_abwesenheit_und_zeit_aus_altem_stand_wird_gemeldet(self):
         uid = self.uid("kurz")
         self.sql("INSERT INTO absences(user_id,day,kind) VALUES(?,'2026-11-02','urlaub')", uid)   # dort steht schon Kernzeit
@@ -207,28 +168,34 @@ class Austritt(Base):
 class Formulare(Base):
     def test_zeitformular_behaelt_eingaben(self):
         c, d = self.client("gruen"), "2027-04-12"
-        status, loc, _ = c.post("/eintrag/neu", d=d, kind="mehr", start="15:00", end="14:00", note="Elternabend <b>")
+        status, loc, _ = c.post("/eintrag/neu", d=d, start="15:00", end="14:00", pause1_start="14:30", pause1_end="14:45")
         self.assertEqual(status, 303)
         self.assertTrue(loc.endswith("#form"), loc)
-        for part in ("r=1", "art=mehr", "von=15:00", "bis=14:00", "notiz=Elternabend <b>", "bad=end", "&sig="):
+        for part in ("r=1", "von=15:00", "bis=14:00", "pz=14:30-14:45", "bad=end", "&sig="):
             self.assertIn(part, loc)
         page = c.get(again(loc))[2]
         self.assertIn("Ende liegt vor Beginn", page)
         form = page.split('<form id="form"')[1].split("</form>")[0]
         self.assertIn('name="start" value="15:00"', form)
         self.assertIn('name="end" value="14:00"', form)
-        self.assertIn('value="Elternabend &lt;b&gt;"', form)
-        self.assertIn('<option value="mehr" selected>', form)
+        self.assertIn('name="pause1_start" value="14:30"', form)          # die Pause bleibt stehen
         self.assertEqual(form.count('class="bad"'), 1)
         self.assertIn('class="bad"', form.split('name="end"')[1][:300])
         self.assertEqual(self.sql("SELECT COUNT(*) n FROM entries WHERE day=?", d)[0]["n"], 0)
-        # Überschneidung: beide Zeitfelder markiert
-        self.assertIn("Gespeichert", c.post("/eintrag/neu", d=d, kind="mehr", start="15:00", end="16:00")[1])
-        loc = c.post("/eintrag/neu", d=d, kind="vz", start="15:30", end="17:00")[1]
+        # Pause außerhalb von Beginn und Ende: nur die Pause wird markiert
+        loc = c.post("/eintrag/neu", d=d, start="8:00", end="12:00", pause3_start="12:30", pause3_end="13:00")[1]
+        self.assertIn("bad=pause1_start,pause1_end", loc)                      # Zeilen werden neu durchgezählt
+        # Pause nur halb ausgefüllt
+        loc = c.post("/eintrag/neu", d=d, start="8:00", end="12:00", pause1_start="10:00", pause1_end="")[1]
+        self.assertIn("Beginn und Ende", unquote(loc))
+        self.assertIn("bad=pause1_end", loc)
+        # Überschneidung mit einem anderen Eintrag: beide Zeitfelder markiert
+        self.assertIn("Gespeichert", c.post("/eintrag/neu", d=d, start="15:00", end="16:00")[1])
+        loc = c.post("/eintrag/neu", d=d, start="15:30", end="17:00")[1]
         self.assertIn("bad=start,end", loc)
         # Ändern: das Änderungsformular bleibt offen und zeigt die getippten Werte
         eid = self.sql("SELECT id FROM entries WHERE day=? AND cancelled=0", d)[0]["id"]
-        loc = c.post("/eintrag/aendern", id=eid, kind="vz", start="abc", end="17:00", note="Mappen")[1]
+        loc = c.post("/eintrag/aendern", id=eid, start="abc", end="17:00")[1]
         self.assertIn(f"edit={eid}", loc)
         self.assertIn("bad=start", loc)
         page = c.get(again(loc))[2]
@@ -236,8 +203,7 @@ class Formulare(Base):
         self.assertIn("Eintrag ändern", form)
         self.assertIn('name="start" value="abc"', form)
         self.assertIn('name="end" value="17:00"', form)
-        self.assertIn('value="Mappen"', form)
-        self.assertEqual(self.sql("SELECT start, end, kind FROM entries WHERE id=?", eid)[0]["start"], 15 * H)
+        self.assertEqual(self.sql("SELECT start FROM entries WHERE id=?", eid)[0]["start"], 15 * H)
         # ohne Fehler: leeres Formular wie bisher
         self.assertIn('name="start" value=""', c.get(f"/tag?d={d}")[2])
 
