@@ -160,7 +160,7 @@ class Austritt(Base):
         self.assertNotIn("Arbeitszeit zugleich", self.client("traeger").get("/leitung")[2])
         day = self.client("leitung").get(f"/tag?u={uid}&d=2026-11-02")[2]
         self.assertIn('name="urlaub" value="1" onchange="kitaAbsence(this)" checked', day)                                # beides lässt sich auflösen
-        self.assertIn("Stornieren", day)
+        self.assertIn("8:00–17:00", day)                                  # die Zeiten werden angezeigt
         self.sql("UPDATE absences SET cancelled=1 WHERE user_id=? AND day='2026-11-02'", uid)
         self.assertNotIn("Arbeitszeit zugleich", self.client("leitung").get("/leitung")[2])
 
@@ -196,16 +196,14 @@ class Formulare(Base):
         # Ändern: das Änderungsformular bleibt offen und zeigt die getippten Werte
         eid = self.sql("SELECT id FROM entries WHERE day=? AND cancelled=0", d)[0]["id"]
         loc = c.post("/eintrag/aendern", id=eid, start="abc", end="17:00")[1]
-        self.assertIn(f"edit={eid}", loc)
         self.assertIn("bad=start", loc)
         page = c.get(again(loc))[2]
         form = page.split('<form id="form"')[1].split("</form>")[0]
-        self.assertIn("Eintrag ändern", form)
         self.assertIn('name="start" value="abc"', form)
         self.assertIn('name="end" value="17:00"', form)
         self.assertEqual(self.sql("SELECT start FROM entries WHERE id=?", eid)[0]["start"], 15 * H)
-        # ohne Fehler: leeres Formular wie bisher
-        self.assertIn('name="start" value=""', c.get(f"/tag?d={d}")[2])
+        # ohne Fehler: die Felder zeigen wieder den gespeicherten Eintrag
+        self.assertIn('name="start" value="15:00"', c.get(f"/tag?d={d}")[2])
 
     def test_email_einstellungen_behalten_eingaben(self):
         lead = self.client("leitung")

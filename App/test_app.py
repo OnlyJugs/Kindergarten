@@ -244,9 +244,11 @@ class Zeiterfassung(Base):
         day = self.day("gruen", date(2027, 2, 2))
         self.assertEqual((calc.fmt(day.work), calc.fmt(day.breaks), day.pause, calc.fmt(day.ist)), ("8:15", "0:45", 0, "8:15"))
         body = c.get(f"/tag?d={d}")[2]
-        self.assertIn("Pause 10:00–10:15, 12:00–12:30", body)
+        form = body.split('<form id="form"')[1].split("</form>")[0]                # die Felder zeigen den Eintrag
+        for v in ('name="start" value="07:30"', 'name="end" value="16:30"', 'name="pause1_start" value="10:00"',
+                  'name="pause2_end" value="12:30"'):
+            self.assertIn(v, form)
         self.assertNotIn("Zu wenig Pause", body)                            # genug Pause: keine Warnung
-        self.assertIn('name="pause1_start"', c.get(f"/tag?d={d}&edit={row['id']}")[2].split('<form id="form"')[1])
         self.assertIn("Pause 10:00–10:15", self.sql("SELECT new FROM audit WHERE user_id=? ORDER BY id DESC", uid)[0]["new"])
         # Pause beim Ändern entfernen: die gesetzliche Pause wird wieder abgezogen
         c.post("/eintrag/aendern", id=row["id"], start="7:30", end="16:30")
@@ -335,7 +337,7 @@ class Zeiterfassung(Base):
         c = self.client("blau")
         body = c.get("/tag")[2]
         self.assertNotIn("einstempeln", body.lower())
-        self.assertIn("Arbeitszeit eintragen", body)                      # erfasst wird über Beginn/Ende/Pausen
+        self.assertIn('action="/eintrag/speichern"', body)                # erfasst wird über Beginn/Ende/Pausen
         for path in ("/stempel/ein", "/stempel/aus", "/stempel/verwerfen"):
             self.assertEqual(c.post(path, kind="vz")[0], 404, path)
 
@@ -749,23 +751,43 @@ class Seitenleiste(Base):
         self.assertNotIn(today, side.split("<small>Stimmt nicht")[1].split("</div>")[0])
 
     def test_automatisch_speichern(self):
+        """Tagesseite: nur Felder, kein Knopf, keine Liste. Jeder Speichervorgang ersetzt die Arbeitszeit des Tages."""
         c, uid, d = self.client("gruen"), self.uid("gruen"), "2027-02-02"
+        q = lambda: [tuple(r) for r in self.sql("SELECT start,end,pauses FROM entries WHERE user_id=? AND day=? AND cancelled=0", uid, d)]
         body = c.get(f"/tag?d={d}")[2]
         form = body.split('<form id="form"')[1].split("</form>")[0]
         self.assertIn('oninput="kitaAutosave(this)"', form)
-        self.assertNotIn('<button class="primary">Eintragen</button></div>', form.replace("<noscript>", "§").split("§")[0])
-        loc = c.post("/eintrag/neu", d=d, start="8:00", end="16:30")[1]               # danach im Ändern-Modus
-        rid = self.sql("SELECT max(id) AS i FROM entries WHERE user_id=?", uid)[0]["i"]
-        self.assertIn(f"edit={rid}", loc)
-        self.assertIn('action="/eintrag/aendern"', c.get(loc)[2])
-        c.post("/eintrag/aendern", d=d, id=rid, start="8:00", end="16:30", pause1_start="12:00", pause1_end="12:30")
-        c.post("/eintrag/aendern", d=d, id=rid, start="8:00", end="16:30", pause1_start="12:00", pause1_end="12:30")
-        self.assertEqual(self.sql("SELECT pauses FROM entries WHERE id=?", rid)[0]["pauses"], "720-750")
-        log = [r["action"] for r in self.sql("SELECT action FROM audit WHERE user_id=? AND day=?", uid, d)]
-        self.assertEqual(log, ["Eintrag neu", "Eintrag geändert"])                     # gleiche Werte: kein Protokoll
-        pause = c.get(loc)[2].split('class="grid pause-row"')[1]
+        self.assertNotIn("Eintragen", body)
+        self.assertNotIn("automatisch gespeichert", body)
+        self.assertIn("<noscript>", form)                                              # ohne JavaScript: Speichern
+        loc = c.post("/eintrag/speichern", d=d, start="8:00", end="16:30")[1]
+        self.assertTrue(loc.endswith("#form"))
+        self.assertEqual(q(), [(480, 990, "")])
+        body = c.get(f"/tag?d={d}")[2]
+        self.assertNotIn("Stornieren", body)                                           # keine Liste mehr
+        self.assertNotIn('class="blocks"', body)
+        self.assertIn('name="start" value="08:00"', body)
+        c.post("/eintrag/speichern", d=d, start="8:00", end="16:30", pause1_start="12:00", pause1_end="12:30")
+        c.post("/eintrag/speichern", d=d, start="8:00", end="16:30", pause1_start="12:00", pause1_end="12:30")
+        self.assertEqual(q(), [(480, 990, "720-750")])
+        log = lambda: [r["action"] for r in self.sql("SELECT action FROM audit WHERE user_id=? AND day=? ORDER BY id", uid, d)]
+        self.assertEqual(log(), ["Eintrag neu", "Eintrag geändert"])                     # gleiche Werte: kein Protokoll
+        pause = c.get(f"/tag?d={d}")[2].split('class="grid pause-row"')[1]
         self.assertIn("Pause Beginn", pause)
-        self.assertIn("Pause Ende", pause)
+        self.assertIn('value="12:00"', pause)
+        self.assertIn("bad=end", c.post("/eintrag/speichern", d=d, start="17:00", end="16:00")[1])
+        c.post("/eintrag/speichern", d=d, start="", end="")                            # alles leer: Tag gelöscht
+        self.assertEqual(q(), [])
+        self.assertEqual(log()[-1], "Eintrag storniert")
+        # alte Tage mit mehreren Einträgen werden beim Speichern zu einem zusammengefasst
+        c.post("/eintrag/neu", d=d, start="7:00", end="11:00")
+        c.post("/eintrag/neu", d=d, start="12:00", end="15:00")
+        form = c.get(f"/tag?d={d}")[2].split('<form id="form"')[1]
+        self.assertIn('name="start" value="07:00"', form)
+        self.assertIn('name="pause1_start" value="11:00"', form)
+        c.post("/eintrag/speichern", d=d, start="7:00", end="15:00", pause1_start="11:00", pause1_end="12:00")
+        self.assertEqual(q(), [(420, 900, "660-720")])
+        self.assertEqual(self.client("zweig").post("/eintrag/speichern", u=uid, d=d, start="8:00", end="9:00")[0], 403)
 
     def test_keine_gruene_meldung(self):
         c = self.client("gruen")
