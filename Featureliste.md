@@ -24,11 +24,10 @@ Priorität in Klammern: **M** = Muss, **S** = Soll, **K** = Kann.
 ## Zeiterfassung
 - [ ] F09 (M) Kernzeit aus dem Dienstplan vorbelegt – entfernt (17.12.2026): erfasst wird nur noch Beginn, Ende und Pausen
 - [x] F10 (M) Arbeitszeit eintragen: Beginn, Ende und beliebig viele Pausen dazwischen (geändert 17.12.2026: keine Art, keine Bemerkung mehr)
-- [x] F11 (M) Mehrere Zeitblöcke pro Tag
-- [x] F12 (M) Eintrag ändern (Beginn, Ende, Pausen)
+- [x] F11 (M) Ein Eintrag pro Tag: Beginn, Ende und Pausen (geändert 17.12.2026: Lücken zwischen früheren Blöcken zählen als Pause)
+- [x] F12 (M) Eintrag ändern direkt in den Feldern – speichert automatisch 0,5 s nach der letzten gültigen Eingabe
 - [x] F13 (M) Rückwirkende Einträge, Saldo und Übertrag werden automatisch neu berechnet
-- [x] F14 (M) Eingabeprüfung: Ende nach Beginn, keine Überschneidungen am selben Tag
-- [x] „Ganze Woche bestätigen“ (Kernzeiten aller offenen Tage einer Woche auf einmal)
+- [x] F14 (M) Eingabeprüfung: Ende nach Beginn, Pausen innerhalb der Arbeitszeit, ungültige Felder rot
 
 ## Pausenregel
 - [x] F15 (M) Mehr als 6:00 ohne Unterbrechung ≥ 30 Min → automatisch 0:30 Abzug
@@ -37,10 +36,9 @@ Priorität in Klammern: **M** = Muss, **S** = Soll, **K** = Kann.
 - [x] 45-Minuten-Regel über 9 Stunden – als Einstellung ab Stichtag, ausgeschaltet bis Rückfrage R04 geklärt ist
 
 ## Abwesenheiten
-- [x] F18 (M) Urlaub, Krankheit, Entlastungstag eintragen → Gutschrift Tagessoll (inkl. anteiliger VZ)
+- [x] F18 (M) Krankheit und Urlaub per Kästchen am Tag → Gutschrift Tagessoll (inkl. anteiliger VZ); das Kästchen löscht die Zeiten des Tages
 - [x] F19 (S) Leitung pflegt Feiertage und Schließtage → automatische Gutschrift
-- [x] F20 (S) Fortbildung: tatsächliche Stunden frei eintragen (keine automatische Gutschrift)
-- [x] Abwesenheit für einen Zeitraum (von–bis) in einem Schritt eintragen (nur Arbeitstage, keine Doppelbuchung)
+- [x] F20 (S) Fortbildung: als normale Arbeitszeit eintragen (keine automatische Gutschrift)
 - [x] Abwesenheit und Arbeitszeit am selben Tag schließen sich aus
 - [x] Feiertage eines Jahres automatisch vorschlagen (16 Bundesländer; Warnung, wenn an dem Tag schon Zeiten stehen)
 
@@ -92,4 +90,4 @@ Priorität in Klammern: **M** = Muss, **S** = Soll, **K** = Kann.
 - [x] Schließtage überschreiben vorhandene Feiertage nicht
 - [x] Uhrzeiten immer im 24-Stunden-Format (kein AM/PM)
 - [x] Neutrale Fehlerseite, Einzelheiten in `fehler.log`
-- [x] Automatische Tests: Rechenregeln (T01–T16), ganze App über HTTP, Fälle aus zwei Code-Prüfungen (95 Tests)
+- [x] Automatische Tests: Rechenregeln (T01–T16), ganze App über HTTP, Fälle aus zwei Code-Prüfungen (109 Tests)

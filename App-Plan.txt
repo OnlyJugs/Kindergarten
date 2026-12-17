@@ -17,3 +17,6 @@
     - Leitung sollte bei Plänen der Arbeiter Änderungen einsehen können
     - Versionierung der Einträge als eigene Subpage
     - Generelle Übersicht für die Leitung
+
+Offene Fragen:
+- URLAUB SELBER EINTRAGEN?

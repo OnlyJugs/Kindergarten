@@ -43,7 +43,7 @@ Stattdessen:
 ## Bedienhinweise
 
 - **Uhrzeiten** werden immer mit 24 Stunden eingetippt, z. B. `8`, `08:00`, `7.30` oder `16:30` – kein AM/PM.
-- **Fehler in einem Formular** (Person anlegen, Zeit eintragen oder ändern, Schließtage, E-Mail-Einstellungen):
+- **Fehler in einem Formular** (Person anlegen, Zeiten, Schließtage, E-Mail-Einstellungen):
   Die Eingaben bleiben stehen, das falsche Feld ist rot markiert, gespeichert wird erst nach der Korrektur.
 - **Arbeitszeit ändert sich ab einem Tag:** unter *Mitarbeitende → Bearbeiten* bei „Arbeitszeit und Dienstplan gelten ab“
   den ersten Tag der neuen Regelung und darunter die neuen Zeiten eintragen. Alles davor rechnet weiter mit dem alten Plan;
@@ -56,7 +56,9 @@ Stattdessen:
 - **Monatssalden (CSV):** Der laufende Monat zählt nur bis heute (Spalte „Stand“), wie der Saldo in der Übersicht.
 - **45-Minuten-Pause über 9 Stunden:** ausgeschaltet, bis die Rückfrage R04 geklärt ist; einschaltbar unter
   *Einstellungen → Pausenregel* ab einem Stichtag (frühere Tage werden nicht umgerechnet).
-- **Abwesenheit und Arbeitszeit** am selben Tag schließen sich aus: erst die Abwesenheit zurücknehmen, dann Zeiten eintragen.
+- **Zeiten eintragen:** Beginn, Ende und Pausen in die Felder tippen – gespeichert wird automatisch, sobald alle Felder gültig sind
+  und eine halbe Sekunde nichts getippt wurde. Alle Felder leeren storniert die Zeiten des Tages (steht im Protokoll).
+- **Krankheit oder Urlaub:** Kästchen am Tag anhaken. Die Zeiten dieses Tages werden dabei storniert; Haken entfernen nimmt die Abwesenheit zurück.
 - **Hell oder dunkel:** oben rechts auf das Symbol (Halbkreis, Sonne oder Mond) tippen und „Automatisch“ (wie am Gerät eingestellt), „Hell“ oder „Dunkel“ wählen. Die Wahl gilt für dieses Gerät und diesen Browser, auch auf der Anmeldeseite. Ausdrucke und PDFs sind immer hell.
 
 ## Verschlüsselung (HTTPS)

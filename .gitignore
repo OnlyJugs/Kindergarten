@@ -6,3 +6,5 @@ __pycache__/
 App/kita.db
 App/backups/
 App/*.pem
+App/kita-*.db
+App/fehler.log
