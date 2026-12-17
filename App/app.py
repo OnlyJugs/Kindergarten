@@ -317,9 +317,20 @@ def pauses_text(pauses):
     return ", ".join(f"{fmt(a)}–{fmt(b)}" for a, b in pauses)
 
 
+def day_span(day):
+    """Ein Tag so, wie ihn die Tagesseite zeigt: (beginn, ende, pausen) oder None."""
+    if not day.blocks:
+        return None
+    ps = sorted([p for _, _, bp in day.blocks for p in bp] +
+                [(a[1], b[0]) for a, b in zip(day.blocks, day.blocks[1:]) if b[0] > a[1]])
+    return day.blocks[0][0], max(e for _, e, _ in day.blocks), ps
+
+
 def times_text(day):
-    parts = [f"{fmt(s)}–{fmt(e)}" + (f' <span class="muted">(Pause {pauses_text(ps)})</span>' if ps else "")
-             for s, e, ps in day.blocks]
+    span, parts = day_span(day), []
+    if span:
+        s, e, ps = span
+        parts.append(f"{fmt(s)}–{fmt(e)}" + (f' <span class="muted">· Pause {pauses_text(ps)}</span>' if ps else ""))
     if day.reason:
         parts.append(f"<b>{day.reason}</b>")
     if day.open:
@@ -438,6 +449,16 @@ def home(ctx):
 
 # ---------- Tag (Haupteingabe) ----------
 
+def datenav(path, unit, d, prev, nxt, up):
+    """◀ zurück · Datumsfeld · vor ▶ – gleich auf Tag, Woche und Monat. Das Datumsfeld springt zu Tag/Woche/Monat
+    des gewählten Datums."""
+    return f"""<div class="datenav noprint">
+<a class="btn" href="{url(path, d=prev.isoformat(), u=up)}">◀ {unit} zurück</a>
+<form method="get" action="{path}" class="row">{f'<input type="hidden" name="u" value="{up}">' if up else ''}
+<input type="date" name="d" value="{d.isoformat()}" onchange="this.form.submit()" style="width:auto"></form>
+<a class="btn" href="{url(path, d=nxt.isoformat(), u=up)}">{unit} vor ▶</a></div>"""
+
+
 def week_stats(ctx, u, p, d):
     mon = calc.monday(d)
     week = list(calc.daterange(mon, mon + timedelta(days=6)))
@@ -525,14 +546,9 @@ def view_day(ctx):
     hid = hidden(ctx, u, d)
     out = [person_banner(ctx, u), week_stats(ctx, u, p, d)]
 
-    prev, nxt = d - timedelta(days=1), d + timedelta(days=1)
     title = "Heute" if d == ctx.today else calc.WEEKDAYS[d.weekday()]
-    out.append(f"""<div class="datenav noprint">
-<a class="btn" href="{url('/tag', d=prev.isoformat(), u=up)}">◀ Tag zurück</a>
-<form method="get" action="/tag" class="row">{f'<input type="hidden" name="u" value="{up}">' if up else ''}
-<input type="date" name="d" value="{d.isoformat()}" onchange="this.form.submit()" style="width:auto"></form>
-<a class="btn" href="{url('/tag', d=nxt.isoformat(), u=up)}">Tag vor ▶</a></div>
-<div class="card"><h1>{title}, {d.day}. {calc.MONTHS[d.month - 1]} {d.year}</h1>""")
+    out.append(datenav("/tag", "Tag", d, d - timedelta(days=1), d + timedelta(days=1), up))
+    out.append(f"""<div class="card"><h1>{title}, {d.day}. {calc.MONTHS[d.month - 1]} {d.year}</h1>""")
 
     if blocked:
         ignored = " Die Einträge an diesem Tag zählen nicht mit." if any(not r["cancelled"] for r in rows) else ""
@@ -853,13 +869,15 @@ def day_table(ctx, u, ds, sums):
     rows = []
     for x in ds:
         cls = "" if x.workday or x.blocks else "off"
-        breaks = x.breaks + x.pause
+        span = day_span(x)
+        breaks = sum(b - a for a, b in span[2]) + x.pause if span else x.pause
         rows.append(f'<tr class="{cls}"><td><a href="{url("/tag", d=x.date.isoformat(), u=up)}">{dstr(x.date, True)}</a></td>'
                     f'<td>{times_text(x)}</td>'
                     f'<td class="n">{fmt(breaks) if breaks else ""}</td>'
                     f'<td class="n">{fmt(x.credit) if x.credit else ""}</td>'
                     f'<td class="n"><b>{fmt(x.ist)}</b></td><td class="n">{fmt(x.soll)}</td><td class="n">{signed(x.diff)}</td></tr>')
     t = sums
+    t = dict(sums, breaks=sum((sum(b - a for a, b in day_span(x)[2]) if x.blocks else 0) + x.pause for x in ds), pause=0)
     return f"""<div class="scroll"><table><tr><th>Tag</th><th>Zeiten</th><th class="n">Pausen</th>
 <th class="n">Gutschrift</th><th class="n">Ist</th><th class="n">Soll</th><th class="n">+/−</th></tr>
 {"".join(rows)}<tr class="sum"><td colspan="2">Summe</td><td class="n">{fmt(t["breaks"] + t["pause"])}</td>
@@ -872,20 +890,15 @@ def view_week(ctx):
     week = list(calc.daterange(mon, mon + timedelta(days=6)))
     ds = db.days(ctx.con, u, week[0], week[-1], p)
     t = calc.total(ds)
-    left = max(0, t["soll"] - t["ist"])
-    own = u["id"] == ctx.user["id"]
     kw = mon.isocalendar()[1]
-    body = f"""{person_banner(ctx, u)}<div class="datenav noprint">
-<a class="btn" href="{url('/woche', d=(mon - timedelta(days=7)).isoformat(), u=up)}">◀ Woche zurück</a>
-<a class="btn" href="{url('/woche', d=(mon + timedelta(days=7)).isoformat(), u=up)}">Woche vor ▶</a></div>
-<h1>Woche {kw}: {mon.day}.{mon.month}. – {dstr(week[-1]).split(", ")[1]} · {E(u["name"])}</h1>
-<div class="cards">
-<div class="stat"><small>Wochen-Ist</small><b>{fmt(t["ist"])}</b></div>
-<div class="stat"><small>Wochensoll</small><b>{fmt(t["soll"])}</b></div>
-<div class="stat"><small>Differenz</small><b>{signed(t["diff"])}</b></div>
-<div class="stat"><small>{"Das muss ich noch machen" if own else "Noch offen in dieser Woche"}</small><b>{fmt(left)}</b></div></div>
-<div class="card">{day_table(ctx, u, ds, t)}</div>"""
-    return page(ctx, "Woche", body, "/woche", print_name=f'Woche {mon.isocalendar()[0]}-KW{kw:02d} {u["name"]}')
+    last = week[-1]
+    span = (f"{mon.day}.–{last.day}. {calc.MONTHS[last.month - 1]} {last.year}" if mon.month == last.month else
+            f"{mon.day}. {calc.MONTHS[mon.month - 1]} – {last.day}. {calc.MONTHS[last.month - 1]} {last.year}")
+    body = (person_banner(ctx, u) + week_stats(ctx, u, p, d)
+            + datenav("/woche", "Woche", mon, mon - timedelta(days=7), mon + timedelta(days=7), up)
+            + f"""<div class="card"><h1>Woche {kw}: {span}<span class="printonly">{E(u["name"])}</span></h1>
+{day_table(ctx, u, ds, t)}</div>""")
+    return page(ctx, "Woche", body, "/woche", aside=day_sidebar(ctx, u, p, ctx.today), print_name=f'Woche {mon.isocalendar()[0]}-KW{kw:02d} {u["name"]}')
 
 
 def month_data(con, u, y, m, p):
@@ -904,7 +917,10 @@ def vacation_taken(con, u, p, year):
 def view_month(ctx):
     u = ctx.target()
     try:
-        y, m = int(ctx.q.get("y", ctx.today.year)), int(ctx.q.get("m", ctx.today.month))
+        if ctx.q.get("d"):
+            y, m = ctx.day().year, ctx.day().month
+        else:
+            y, m = int(ctx.q.get("y", ctx.today.year)), int(ctx.q.get("m", ctx.today.month))
         if not calc.MIN_YEAR <= y <= calc.MAX_YEAR:
             raise ValueError()
         date(y, m, 1)
@@ -932,21 +948,18 @@ def view_month(ctx):
     period = ""
     if p.end_date and p.end_date <= last:
         period = f'<div class="hint">Die Erfassung endet am {p.end_date.strftime("%d.%m.%Y")}.</div>'
-    body = f"""{person_banner(ctx, u)}<div class="datenav noprint">
-<a class="btn" href="{url('/monat', y=py, m=pm, u=up)}">◀ Monat zurück</a>
-<a class="btn" href="{url('/monat', y=ny, m=nm, u=up)}">Monat vor ▶</a></div>
-<h1>Monatsbogen {calc.MONTHS[m - 1]} {y} · {E(u["name"])}</h1>
-<p class="muted">{plan_info}</p>{period}
-<div class="cards">
+    sel = ctx.today if (ctx.today.year, ctx.today.month) == (y, m) else first
+    body = f"""{person_banner(ctx, u)}<div class="cards">
 <div class="stat"><small>Übertrag Vormonat</small><b>{signed(carry)}</b></div>
-<div class="stat"><small>Ist</small><b>{fmt(t["ist"])}</b></div>
-<div class="stat"><small>Soll</small><b>{fmt(t["soll"])}</b></div>
-<div class="stat"><small>Monatsdifferenz</small><b>{signed(t["diff"])}</b></div>
-<div class="stat"><small>Neuer Saldo</small><b>{signed(carry + t["diff"])}</b></div></div>
-<div class="card">{day_table(ctx, u, ds, t)}</div>
+<div class="stat"><small>{calc.MONTHS[m - 1]} gearbeitet</small><b>{fmt(t["ist"])}</b> <span class="muted">von {fmt(t["soll"])}</span></div>
+<div class="stat"><small>Saldo Ende {calc.MONTHS[m - 1]}</small><b>{signed(carry + t["diff"])}</b></div></div>
+{datenav("/monat", "Monat", sel, date(py, pm, 1), date(ny, nm, 1), up)}
+<div class="card"><h1>Monatsbogen {calc.MONTHS[m - 1]} {y}<span class="printonly">{E(u["name"])}</span></h1>
+<p class="muted small">{plan_info}</p>{period}
+{day_table(ctx, u, ds, t)}</div>
 <div class="card"><h2>Urlaub {y}</h2>Anspruch {u["vacation"]} Tage · genommen/eingetragen {taken} · verbleibend <b>{u["vacation"] - taken}</b></div>
 <p class="printonly">Datum, Unterschrift Mitarbeiter/in: ______________________ &nbsp; Leitung: ______________________</p>"""
-    return page(ctx, "Monat", body, "/monat", print_name=f'Monatsbogen {y}-{m:02d} {u["name"]}')
+    return page(ctx, "Monat", body, "/monat", aside=day_sidebar(ctx, u, p, ctx.today), print_name=f'Monatsbogen {y}-{m:02d} {u["name"]}')
 
 
 # ---------- Leitung / Träger ----------

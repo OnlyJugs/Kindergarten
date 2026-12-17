@@ -180,6 +180,7 @@ tr.sum td { font-weight:700; background:var(--head); }
 tr.flag td { background:var(--warn); }
 .badge { display:inline-block; padding:.1rem .5rem; border-radius:1rem; background:var(--accent); color:var(--accent-ink); font-size:.85rem; font-weight:700; }
 .printonly { display:none; }
+p.small { font-size:.85rem; margin-top:-.4rem; }
 @media (max-width:520px) { main { padding:.6rem .5rem 3rem; } .card { padding:.75rem; } }
 @media print {
   h2, th, label, .stat small { color:#444; }

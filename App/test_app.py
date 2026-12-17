@@ -792,6 +792,20 @@ class Seitenleiste(Base):
         self.assertEqual(q(), [(420, 900, "660-720")])
         self.assertEqual(self.client("zweig").post("/eintrag/speichern", u=uid, d=d, start="8:00", end="9:00")[0], 403)
 
+    def test_woche_und_monat_wie_heute(self):
+        c, d = self.client("gruen"), "2027-02-03"
+        c.post("/eintrag/neu", d=d, start="7:00", end="11:00")
+        c.post("/eintrag/neu", d=d, start="12:00", end="15:00")
+        for path in (f"/woche?d={d}", f"/monat?d={d}"):
+            body = c.get(path)[2]
+            self.assertIn('<aside class="side noprint">', body, path)                  # Seitenleiste wie auf Heute
+            self.assertIn(f'<input type="date" name="d"', body.split('class="datenav')[1], path)
+            self.assertLess(body.index('class="cards"'), body.index('class="datenav'), path)
+            self.assertIn("7:00–15:00", body, path)                                       # ein Eintrag wie in den Feldern
+            self.assertIn("Pause 11:00–12:00", body, path)
+        self.assertIn("Monatsbogen Februar 2027", c.get(f"/monat?d={d}")[2])
+        self.assertIn("Monatsbogen März 2027", c.get("/monat?y=2027&m=3")[2])               # alte Links gehen weiter
+
     def test_keine_gruene_meldung(self):
         c = self.client("gruen")
         loc = c.post("/eintrag/neu", d="2027-02-01", start="15:00", end="16:00")[1]
