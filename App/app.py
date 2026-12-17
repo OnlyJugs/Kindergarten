@@ -495,7 +495,7 @@ def view_day(ctx):
 
     prev, nxt = d - timedelta(days=1), d + timedelta(days=1)
     title = "Heute" if d == ctx.today else calc.WEEKDAYS[d.weekday()]
-    out.append(f"""<div class="row between noprint" style="margin-bottom:.6rem">
+    out.append(f"""<div class="datenav noprint">
 <a class="btn" href="{url('/tag', d=prev.isoformat(), u=up)}">◀ Tag zurück</a>
 <form method="get" action="/tag" class="row">{f'<input type="hidden" name="u" value="{up}">' if up else ''}
 <input type="date" name="d" value="{d.isoformat()}" onchange="this.form.submit()" style="width:auto"></form>
@@ -792,7 +792,7 @@ def view_week(ctx):
     left = max(0, t["soll"] - t["ist"])
     own = u["id"] == ctx.user["id"]
     kw = mon.isocalendar()[1]
-    body = f"""{person_banner(ctx, u)}<div class="row between noprint" style="margin-bottom:.6rem">
+    body = f"""{person_banner(ctx, u)}<div class="datenav noprint">
 <a class="btn" href="{url('/woche', d=(mon - timedelta(days=7)).isoformat(), u=up)}">◀ Woche zurück</a>
 <a class="btn" href="{url('/woche', d=(mon + timedelta(days=7)).isoformat(), u=up)}">Woche vor ▶</a></div>
 <h1>Woche {kw}: {mon.day}.{mon.month}. – {dstr(week[-1]).split(", ")[1]} · {E(u["name"])}</h1>
@@ -849,7 +849,7 @@ def view_month(ctx):
     period = ""
     if p.end_date and p.end_date <= last:
         period = f'<div class="hint">Die Erfassung endet am {p.end_date.strftime("%d.%m.%Y")}.</div>'
-    body = f"""{person_banner(ctx, u)}<div class="row between noprint" style="margin-bottom:.6rem">
+    body = f"""{person_banner(ctx, u)}<div class="datenav noprint">
 <a class="btn" href="{url('/monat', y=py, m=pm, u=up)}">◀ Monat zurück</a>
 <a class="btn" href="{url('/monat', y=ny, m=nm, u=up)}">Monat vor ▶</a></div>
 <h1>Monatsbogen {calc.MONTHS[m - 1]} {y} · {E(u["name"])}</h1>

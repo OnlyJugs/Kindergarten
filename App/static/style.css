@@ -131,6 +131,11 @@ button.link { border:0; background:none; color:var(--top-ink); text-decoration:u
 .usermenu .menu a:hover, .usermenu .menu a:focus-visible, .usermenu .menu button:hover, .usermenu .menu button:focus-visible { background:var(--head); }
 .row { display:flex; flex-wrap:wrap; gap:.5rem; align-items:center; }
 .row.between { justify-content:space-between; }
+/* Tag/Woche/Monat: zurück, Datum, vor – eng beieinander in der Mitte */
+.datenav { display:flex; justify-content:center; align-items:center; gap:.4rem; margin-bottom:.8rem; flex-wrap:wrap; }
+.datenav form { margin:0; display:flex; }
+.datenav .btn, .datenav input { min-height:40px; padding-top:.45rem; padding-bottom:.45rem; }
+.datenav input[type=date] { width:auto; }
 form.inline { display:inline; margin:0; }
 label { display:block; margin-bottom:.6rem; }
 label > input, label > select { margin-top:.25rem; text-transform:none; letter-spacing:normal; font-weight:400; }
