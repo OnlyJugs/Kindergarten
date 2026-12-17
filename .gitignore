@@ -1,0 +1,8 @@
+# Python-Zwischendateien
+__pycache__/
+*.pyc
+
+# Laufende Daten der App: Datenbank, Sicherungen, HTTPS-Zertifikat und Schlüssel
+App/kita.db
+App/backups/
+App/*.pem
