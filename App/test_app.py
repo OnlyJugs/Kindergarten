@@ -245,12 +245,19 @@ class Zeiterfassung(Base):
         self.assertEqual((calc.fmt(day.work), calc.fmt(day.breaks), day.pause, calc.fmt(day.ist)), ("8:15", "0:45", 0, "8:15"))
         body = c.get(f"/tag?d={d}")[2]
         self.assertIn("Pause 10:00–10:15, 12:00–12:30", body)
+        self.assertNotIn("Zu wenig Pause", body)                            # genug Pause: keine Warnung
         self.assertIn('name="pause1_start"', c.get(f"/tag?d={d}&edit={row['id']}")[2].split('<form id="form"')[1])
         self.assertIn("Pause 10:00–10:15", self.sql("SELECT new FROM audit WHERE user_id=? ORDER BY id DESC", uid)[0]["new"])
         # Pause beim Ändern entfernen: die gesetzliche Pause wird wieder abgezogen
         c.post("/eintrag/aendern", id=row["id"], start="7:30", end="16:30")
         day = self.day("gruen", date(2027, 2, 2))
         self.assertEqual((calc.fmt(day.work), day.pause), ("9:00", 30))
+        body = c.get(f"/tag?d={d}")[2]
+        first = body.split('<div class="side-in">')[1].split("</div>")[0]   # ganz oben in der Seitenleiste
+        self.assertIn('class="side-alert"><small>Stimmt nicht', first)
+        self.assertIn("Zu wenig Pause", first)
+        self.assertIn("0:30 werden abgezogen", first)
+        self.assertNotIn("Gearbeitet", body)                                # keine Rechenzeile mehr
         self.assertIn("Pausen", c.get("/woche?d=2027-02-02")[2])
 
     def test_fremden_eintrag_nicht_aenderbar(self):
@@ -686,7 +693,26 @@ class Seitenleiste(Base):
             day = date.today() - timedelta(days=x)
             if self.day("gruen", day).open:
                 self.sql("INSERT INTO absences(user_id, day, kind) VALUES(?,?,'urlaub')", uid, day.isoformat())
+        side = c.get("/tag")[2].split('<div class="side-in">')[1].split("<hr>")[0]
+        if self.day("gruen", date.today()).workday:                        # heute fehlt noch etwas -> gelb, oben
+            self.assertIn("Fehlt noch", side)
+            c.post("/eintrag/neu", d=date.today().isoformat(), start="8:00", end="12:00")
         self.assertIn("Alles eingetragen", c.get("/tag")[2])
+
+    def test_reihenfolge_oben(self):
+        """Oben: 1. stimmt nicht (angezeigter Tag), 2. fehlt noch (angezeigter Tag), 3. letzter vergangener Tag."""
+        c, d = self.client("zweig"), self.last_workday("zweig")
+        self.sql("UPDATE entries SET cancelled=1 WHERE user_id=? AND day=?", self.uid("zweig"), d.isoformat())
+        c.post("/eintrag/neu", d=d.isoformat(), start="7:00", end="15:00")          # 8 Stunden ohne Pause
+        today = date.today().isoformat()
+        side = c.get("/tag")[2].split('<div class="side-in">')[1].split("<hr>")[0]
+        heads = [h.split("</small>")[0] for h in side.split("<small>")[1:]]
+        if self.day("zweig", date.today()).workday:
+            self.assertEqual(heads[0], "Fehlt noch")
+        self.assertIn(f"{d.day}.{d.month}.{d.year}", side.split("<small>Zuletzt offen")[1])
+        side = c.get(f"/tag?d={d.isoformat()}")[2].split('<div class="side-in">')[1].split("<hr>")[0]
+        self.assertEqual(side.split("<small>")[1].split("</small>")[0], "Stimmt nicht")
+        self.assertNotIn(today, side.split("<small>Stimmt nicht")[1].split("</div>")[0])
 
     def test_keine_gruene_meldung(self):
         c = self.client("gruen")

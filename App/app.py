@@ -425,30 +425,45 @@ def active_absence(ctx, u, d):
                            (u["id"], d.isoformat())).fetchone()
 
 
-def day_problem(p, day):
-    """Was an einem vergangenen Tag fehlt (sonst None)."""
-    return "Nichts eingetragen" if day.open else None
+def day_problem(day):
+    """Was an einem Tag nicht stimmt oder fehlt: ("falsch" | "fehlt", Text) oder None."""
+    if day.pause:
+        return "falsch", f"Zu wenig Pause: {pause_reason(day.pause)} – {fmt(day.pause)} werden abgezogen"
+    if day.open:
+        return "fehlt", "Nichts eingetragen"
+    return None
 
 
 def day_sidebar(ctx, u, p, d):
-    """Seitenleiste der Tagesseite: oben der letzte offene/fehlerhafte Tag, darunter die letzten 7 Tage."""
+    """Seitenleiste der Tagesseite. Oben nach Wichtigkeit: was am angezeigten Tag nicht stimmt, was an ihm noch
+    fehlt, dann der letzte vergangene Tag mit Fehler oder Lücke. Darunter die letzten 7 Tage."""
     up, today = ctx.uparam(u), ctx.today
     link = lambda x, text: f'<a href="{url("/tag", d=x.isoformat(), u=up)}">{text}</a>'
+    box = lambda cls, head, day, text: (f'<div class="{cls}"><small>{head}</small><b>{link(day, dstr(day))}</b>'
+                                        f'<span>{E(text)}</span></div>')
+    viewed = db.days(ctx.con, u, d, d, p)[0]
+    top = []
+    if viewed.pause:                                      # 1. stimmt nicht (angezeigter Tag)
+        top.append(box("side-alert", "Stimmt nicht", d, day_problem(viewed)[1]))
+    if viewed.open and d <= today:                        # 2. fehlt noch (angezeigter Tag)
+        top.append(box("side-warn", "Fehlt noch", d, "Noch nichts eingetragen"))
     first = max(p.start_date, today - timedelta(days=60))
     past = db.days(ctx.con, u, first, today - timedelta(days=1), p) if first < today else []
-    problems = [(x, day_problem(p, x)) for x in past]
+    problems = [(x, day_problem(x)) for x in past if x.date != d]
     problems = [(x, why) for x, why in problems if why]
-    if problems:
-        last, why = problems[-1]
-        top = (f'<div class="side-alert"><small>Zuletzt offen</small><b>{link(last.date, dstr(last.date))}</b>'
-               f'<span>{E(why)}</span></div>')
-    else:
-        top = '<div class="side-ok"><small>Zuletzt offen</small><b>Alles eingetragen ✓</b></div>'
+    if problems:                                          # 3. letzter vergangener Tag mit Fehler oder Lücke
+        last, (kind, text) = problems[-1]
+        top.append(box("side-alert" if kind == "falsch" else "side-warn", "Zuletzt offen", last.date, text))
+    if not top:
+        top.append('<div class="side-ok"><small>Zuletzt offen</small><b>Alles eingetragen ✓</b></div>')
+    week = db.days(ctx.con, u, today - timedelta(days=6), today, p)
     rows = []
-    for x in db.days(ctx.con, u, today - timedelta(days=6), today, p):
-        why = day_problem(p, x) if x.date < today else None
-        if why:
-            state = '<span class="minus">fehlt</span>' if x.open else '<span class="minus">prüfen</span>'
+    for x in week:
+        why = day_problem(x) if x.date < today or x.pause else None
+        if why and why[0] == "fehlt":
+            state = '<span class="minus">fehlt</span>'
+        elif why:
+            state = f'<span class="minus" title="{E(why[1])}">⚠ {fmt(x.ist)}</span> {signed(x.diff)}'
         elif x.reason:
             state = f'<span class="muted">{E(x.reason)}</span>'
         elif x.blocks or x.credit:
@@ -460,7 +475,7 @@ def day_sidebar(ctx, u, p, d):
         label = "Heute" if x.date == today else dstr(x.date, True)
         cls = ' class="on"' if x.date == d else ""
         rows.append(f'<li{cls}>{link(x.date, label)}<span>{state}</span></li>')
-    return (f'<aside class="side noprint"><div class="side-in">{top}<hr><h2>Letzte 7 Tage</h2>'
+    return (f'<aside class="side noprint"><div class="side-in">{"".join(top)}<hr><h2>Letzte 7 Tage</h2>'
             f'<ul class="side-days">{"".join(rows)}</ul></div></aside>')
 
 
@@ -521,11 +536,6 @@ def view_day(ctx):
                        f'<b>{fmt(work)}</b> {btn}</li>')
         out.append("</ul>")
 
-    pause = (f' − gesetzliche Pause {fmt(day.pause)} <span class="muted">({pause_reason(day.pause)})</span>'
-             if day.pause else "")
-    credit = f" + Gutschrift {fmt(day.credit)}" if day.credit else ""
-    out.append(f'<p>Gearbeitet {fmt(day.work)}{pause}{credit} = <b>{fmt(day.ist)}</b> · Soll {fmt(day.soll)} · '
-               f'Differenz {signed(day.diff)}</p>')
 
     if can_add:
         out.append(entry_form(ctx, u, d, edit, hid, up))

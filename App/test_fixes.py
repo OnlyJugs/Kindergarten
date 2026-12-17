@@ -236,11 +236,13 @@ class Ablauf(Base):
     def test_pausentext_bei_45_minuten_regel(self):
         lead, c = self.client("leitung"), self.client("gruen")
         lead.post("/einstellungen/pause", **{"on": "1", "from": "2027-04-01"})
-        c.post("/eintrag/neu", d="2027-04-05", kind="kern", start="8:00", end="12:30")
-        c.post("/eintrag/neu", d="2027-04-05", kind="kern", start="13:00", end="18:30")
+        c.post("/eintrag/neu", d="2027-04-05", start="8:00", end="12:30")
+        c.post("/eintrag/neu", d="2027-04-05", start="13:00", end="18:30")
         body = c.get("/tag?d=2027-04-05")[2]
-        self.assertIn("Pause 0:15", body)
-        self.assertIn("über 9 Stunden: 45 Minuten Pause nötig", body)
+        warn = body.split('<div class="side-in">')[1].split("</div>")[0]        # Warnung ganz oben in der Seitenleiste
+        self.assertIn("Stimmt nicht", warn)
+        self.assertIn("0:15 werden abgezogen", warn)
+        self.assertIn("über 9 Stunden: 45 Minuten Pause nötig", warn)
         self.assertNotIn("über 6 Stunden", body)
         lead.post("/einstellungen/pause")
 
