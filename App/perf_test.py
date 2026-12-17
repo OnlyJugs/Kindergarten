@@ -53,7 +53,7 @@ def build(today):
                 con.execute("INSERT INTO absences(user_id,day,kind) VALUES(?,?,'urlaub')", (uid, d.isoformat()))
                 continue
             s, e = plan.schedule[d.weekday()]
-            con.execute("INSERT INTO entries(user_id,day,start,end,kind) VALUES(?,?,?,?,'kern')", (uid, d.isoformat(), s, e))
+            con.execute("INSERT INTO entries(user_id,day,start,end,kind) VALUES(?,?,?,?,'arbeit')", (uid, d.isoformat(), s, e))
             entries += 1
             if d.weekday() in (1, 2, 3):
                 con.execute("INSERT INTO entries(user_id,day,start,end,kind,note) VALUES(?,?,?,?,'vz','Einkauf')",
@@ -105,7 +105,7 @@ def main():
         "leitung": ["/tag", "/woche", "/monat", f"/monat?y={first.year}&m={first.month}", "/leitung", "/protokoll",
                     "/export", "/export/zeiten.csv", "/export/salden.csv", "/mitarbeitende", "/mitarbeitende/bearbeiten?id=5",
                     "/feiertage", f"/feiertage?jahr={today.year}&land=NI", "/einstellungen", "/tag?u=5", "/woche?u=5", "/monat?u=5"],
-        "ma07": ["/tag", f"/tag?d={(today - timedelta(days=200)).isoformat()}", "/woche", "/monat", "/passwort"],
+        "ma07": ["/tag", f"/tag?d={(today - timedelta(days=200)).isoformat()}", "/woche", "/monat", "/einstellungen"],
         "traeger": ["/leitung", "/protokoll", "/export/salden.csv", "/monat?u=9"],
     }
     worst, failed = 0.0, []
@@ -126,8 +126,9 @@ def main():
     # ein normaler Eintrag (Schreiben) gehört auch dazu
     c = Client(port)
     c.request("POST", "/login", {"username": "ma03", "password": "kita1234"})
-    for path, form in (("/kern/bestaetigen", {"d": today.isoformat()}),
-                       ("/eintrag/neu", {"d": today.isoformat(), "kind": "vz", "start": "15:00", "end": "16:00"})):
+    for path, form in (("/eintrag/speichern", {"d": today.isoformat(), "start": "8:00", "end": "16:00",
+                                               "pause1_start": "12:00", "pause1_end": "12:30"}),
+                       ("/abwesenheit/tag", {"d": (today + timedelta(days=7)).isoformat(), "urlaub": "1"})):
         status, dt, _ = c.request("POST", path, form)
         worst = max(worst, dt)
         print(f"{'ma03':<9}{'Speichern ' + path:<40}{dt * 1000:>11.0f} ms")

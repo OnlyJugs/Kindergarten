@@ -262,7 +262,7 @@ var kitaTimer;
 function kitaAutosave(form) {   // Tagesseite: speichert, sobald alle Zeiten gültig sind und 0,5 s nicht getippt wurde
   clearTimeout(kitaTimer);
   kitaTimer = setTimeout(function () {
-    var ok = /^\s*(([01]?[0-9]|2[0-3])[:.][0-5][0-9]|24[:.]00)\s*$/, fields = form.querySelectorAll("input[name$=start], input[name$=end]");
+    var ok = /^\\s*(([01]?[0-9]|2[0-3])[:.][0-5][0-9]|24[:.]00)\\s*$/, fields = form.querySelectorAll("input[name$=start], input[name$=end]");
     var empty = Array.prototype.every.call(fields, function (f) { return !f.value.trim(); });
     if (empty && !form.dataset.has) return;              // nichts da, nichts zu löschen
     for (var i = 0; i < fields.length && !empty; i++) {
@@ -642,7 +642,7 @@ data-has="{1 if active else ''}"><h2>Arbeitszeit</h2>{hid}
 <noscript><button class="primary">Speichern</button></noscript></form>"""
 
 
-def read_entry(ctx, u, d, skip_id=None):
+def read_entry(ctx, u, d):
     """Beginn, Ende und Pausen aus dem Formular prüfen. Gibt (beginn, ende, pausen_text) zurück."""
     f = ctx.form
     nums = sorted({int(k[5:-6]) for k in f if k.startswith("pause") and k.endswith("_start") and k[5:-6].isdigit()}
@@ -680,7 +680,7 @@ def read_entry(ctx, u, d, skip_id=None):
     if wrong:
         fail(f"{why} – nichts gespeichert", *wrong)
     s, e = times["start"], times["end"]
-    err = calc.check_block(s, e, others(ctx, u, d, skip_id))
+    err = calc.check_block(s, e, [])                   # pro Tag gibt es genau einen Eintrag
     if err:
         fail(f"{err} – nichts gespeichert", *(("end",) if e <= s else ("start", "end")))
     err, i = calc.check_pauses(s, e, pauses)
@@ -699,23 +699,10 @@ def valid_clock(text):
         return False
 
 
-def others(ctx, u, d, skip_id=None):
-    return [(r["start"], r["end"]) for r in ctx.con.execute(
-        "SELECT id,start,end FROM entries WHERE user_id=? AND day=? AND cancelled=0", (u["id"], d.isoformat()))
-        if skip_id != "*" and r["id"] != skip_id]
-
-
 def insert_entry(ctx, u, d, s, e, pauses="", action="Eintrag neu"):
     ctx.con.execute("INSERT INTO entries(user_id,day,start,end,kind,pauses) VALUES(?,?,?,?,'arbeit',?)",
                     (u["id"], d.isoformat(), s, e, pauses))
     db.log(ctx.con, ctx.user["id"], u["id"], d, action, "", db.describe(s, e, pauses))
-
-
-def entry_new(ctx):
-    u, d = ctx.target(), ctx.day()
-    ctx.need_write(u)
-    insert_entry(ctx, u, d, *read_entry(ctx, u, d))
-    back(ctx, u, d, msg="Gespeichert")
 
 
 def entry_save(ctx):
@@ -725,14 +712,14 @@ def entry_save(ctx):
     ctx.need_write(u)
     active = ctx.con.execute("SELECT * FROM entries WHERE user_id=? AND day=? AND cancelled=0 ORDER BY start",
                              (u["id"], d.isoformat())).fetchall()
-    stay = url("/tag", d=d.isoformat(), u=ctx.uparam(u)) + "#form"
+    stay = url("/tag", d=d.isoformat(), u=ctx.uparam(u), msg="Gespeichert") + "#form"
     f = ctx.form
     if not any(v.strip() for k, v in f.items() if k in ("start", "end") or k.startswith("pause")):
         for r in active:
             ctx.con.execute("UPDATE entries SET cancelled=1 WHERE id=?", (r["id"],))
             db.log(ctx.con, ctx.user["id"], u["id"], d, "Eintrag storniert", db.describe(r["start"], r["end"], r["pauses"]), "")
         raise Redirect(stay)
-    s, e, pauses = read_entry(ctx, u, d, "*")
+    s, e, pauses = read_entry(ctx, u, d)
     if not active:
         insert_entry(ctx, u, d, s, e, pauses)
         raise Redirect(stay)
@@ -745,89 +732,6 @@ def entry_save(ctx):
     ctx.con.execute("UPDATE entries SET start=?, end=?, pauses=? WHERE id=?", (s, e, pauses, keep["id"]))
     db.log(ctx.con, ctx.user["id"], u["id"], d, "Eintrag geändert", old, db.describe(s, e, pauses))
     raise Redirect(stay)
-
-
-def get_entry(ctx, u):
-    r = ctx.con.execute("SELECT * FROM entries WHERE id=? AND user_id=? AND cancelled=0",
-                        (ctx.form.get("id"), u["id"])).fetchone()
-    if not r:
-        raise NotFound()
-    return r
-
-
-def entry_edit(ctx):
-    u = ctx.target()
-    ctx.need_write(u)
-    r = get_entry(ctx, u)
-    d = date.fromisoformat(r["day"])
-    s, e, pauses = read_entry(ctx, u, d, r["id"])
-    stay = url("/tag", d=d.isoformat(), u=ctx.uparam(u), msg="Änderung gespeichert")
-    if (s, e, pauses) == (r["start"], r["end"], r["pauses"] or ""):
-        raise Redirect(stay)                              # nichts geändert: nichts protokollieren
-    ctx.con.execute("UPDATE entries SET start=?, end=?, pauses=? WHERE id=?", (s, e, pauses, r["id"]))
-    db.log(ctx.con, ctx.user["id"], u["id"], d, "Eintrag geändert",
-           db.describe(r["start"], r["end"], r["pauses"]), db.describe(s, e, pauses))
-    raise Redirect(stay)
-
-
-def entry_cancel(ctx):
-    u = ctx.target()
-    ctx.need_write(u)
-    r = get_entry(ctx, u)
-    ctx.con.execute("UPDATE entries SET cancelled=1 WHERE id=?", (r["id"],))
-    db.log(ctx.con, ctx.user["id"], u["id"], r["day"], "Eintrag storniert",
-           db.describe(r["start"], r["end"], r["pauses"]), "storniert")
-    back(ctx, u, date.fromisoformat(r["day"]), msg="Eintrag storniert")
-
-
-def absence_set(ctx):
-    u, d = ctx.target(), ctx.day()
-    ctx.need_write(u)
-    kind, con = ctx.form.get("kind"), ctx.con
-    if kind not in calc.ABSENCES:
-        raise NotFound()
-    to = d
-    if ctx.form.get("to"):
-        try:
-            to = calc.parse_day(ctx.form["to"])
-        except ValueError:
-            back(ctx, u, d, err="Bitte das Datum prüfen")
-        if to < d or (to - d).days > 60:
-            back(ctx, u, d, err="Das Ende muss nach dem Beginn liegen (höchstens 60 Tage)")
-    p = db.person(con, u)
-    span = (u["id"], d.isoformat(), to.isoformat())
-    taken = {r["day"] for r in con.execute("SELECT day FROM absences WHERE user_id=? AND cancelled=0 AND day BETWEEN ? AND ?", span)}
-    worked = {r["day"] for r in con.execute("SELECT day FROM entries WHERE user_id=? AND cancelled=0 AND day BETWEEN ? AND ?", span)}
-    closed = {r["day"] for r in con.execute("SELECT day FROM closures WHERE day BETWEEN ? AND ?", span[1:])}
-    if to == d:   # ein einzelner Tag: genaue Rückmeldung
-        k = d.isoformat()
-        if not p.is_workday(d):
-            back(ctx, u, d, err=outside(p, d) or "Das ist kein Arbeitstag laut Dienstplan")
-        if k in closed:
-            back(ctx, u, d, err="Das ist ein Feiertag oder Schließtag – der Tag wird schon gutgeschrieben")
-        if k in taken:
-            back(ctx, u, d, err="Für diesen Tag ist schon eine Abwesenheit eingetragen")
-        if k in worked:
-            back(ctx, u, d, err="Für diesen Tag sind schon Zeiten eingetragen. "
-                                "Bitte zuerst stornieren (nur ganze Tage möglich).")
-    possible = [x for x in calc.daterange(d, to) if p.is_workday(x) and x.isoformat() not in closed]
-    if not possible:      # nur Wochenende, freie Tage, Feiertage
-        back(ctx, u, d, err="Im gewählten Zeitraum liegt kein Arbeitstag")
-    added, skipped = 0, []
-    for x in possible:
-        k = x.isoformat()
-        if k in taken or k in worked:
-            skipped.append(x)
-            continue
-        con.execute("INSERT INTO absences(user_id,day,kind) VALUES(?,?,?)", (u["id"], k, kind))
-        db.log(con, ctx.user["id"], u["id"], x, "Abwesenheit neu", "", calc.ABSENCES[kind])
-        added += 1
-    if not added:
-        back(ctx, u, d, err="Es wurde nichts eingetragen: An allen Arbeitstagen im Zeitraum steht schon etwas")
-    msg = f"{calc.ABSENCES[kind]} eingetragen" if to == d else f"{calc.ABSENCES[kind]}: {added} Arbeitstag(e) eingetragen"
-    if skipped:
-        msg += " · übersprungen (schon etwas eingetragen): " + ", ".join(f"{x.day}.{x.month}." for x in skipped)
-    back(ctx, u, d, msg=msg)
 
 
 DAY_ABSENCES = ("krank", "urlaub")      # als Kästchen auf der Tagesseite
@@ -1831,8 +1735,8 @@ ROUTES = {
     ("POST", "/darstellung"): theme_set,
     ("GET", "/passwort"): password_form, ("POST", "/passwort"): password_save,
     ("GET", "/tag"): view_day, ("GET", "/woche"): view_week, ("GET", "/monat"): view_month,
-    ("POST", "/eintrag/speichern"): entry_save, ("POST", "/eintrag/neu"): entry_new, ("POST", "/eintrag/aendern"): entry_edit, ("POST", "/eintrag/storno"): entry_cancel,
-    ("POST", "/abwesenheit/setzen"): absence_set, ("POST", "/abwesenheit/tag"): absence_day, ("POST", "/abwesenheit/storno"): absence_cancel,
+    ("POST", "/eintrag/speichern"): entry_save,
+    ("POST", "/abwesenheit/tag"): absence_day, ("POST", "/abwesenheit/storno"): absence_cancel,
     ("GET", "/leitung"): view_overview, ("GET", "/protokoll"): view_audit, ("GET", "/export"): view_export,
     ("GET", "/export/zeiten.csv"): export_entries, ("GET", "/export/salden.csv"): export_balances,
     ("GET", "/mitarbeitende"): view_people, ("GET", "/mitarbeitende/bearbeiten"): view_person_form,

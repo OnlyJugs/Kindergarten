@@ -147,8 +147,8 @@ class Rechte(Base):
         self.assertEqual(status, 200)
         self.assertIn("Passwort ändern", body)
         self.assertNotIn("Pausenregel", body)
-        for path, form in (("/eintrag/neu", dict(u=other, d="2027-02-01", start="15:00", end="16:00")),
-                           ("/abwesenheit/setzen", dict(u=other, d="2027-02-01", kind="urlaub")),
+        for path, form in (("/eintrag/speichern", dict(u=other, d="2027-02-01", start="15:00", end="16:00")),
+                           ("/abwesenheit/tag", dict(u=other, d="2027-02-01", urlaub="1")),
                            ("/mitarbeitende/speichern", dict(name="x")), ("/einstellungen/pause", dict(on="1")),
                            ("/feiertage/neu", dict(name="x")), ("/einstellungen/sichern", dict(dir=""))):
             self.assertEqual(c.post(path, **form)[0], 403, path)
@@ -184,10 +184,10 @@ class Rechte(Base):
         status, _, body = c.get(f"/tag?u={other}&d=2026-11-03")
         self.assertEqual(status, 200)
         self.assertNotIn("Stornieren", body)
-        self.assertNotIn("/eintrag/neu", body)
+        self.assertNotIn("/eintrag/speichern", body)
         self.assertEqual(c.get("/protokoll")[0], 200)
         self.assertEqual(c.get("/export/salden.csv")[0], 200)
-        for path, form in (("/eintrag/neu", dict(u=other, d="2027-02-01", start="15:00", end="16:00")),
+        for path, form in (("/eintrag/speichern", dict(u=other, d="2027-02-01", start="15:00", end="16:00")),
                            ("/mitarbeitende/speichern", dict(name="x")),
                            ("/feiertage/entfernen", dict(day="2026-12-25"))):
             self.assertEqual(c.post(path, **form)[0], 403, path)
@@ -198,7 +198,7 @@ class Rechte(Base):
 
     def test_fremde_herkunft_wird_abgelehnt(self):
         c = self.client("gruen")
-        status, _, _ = c.request("POST", "/eintrag/neu", dict(d="2027-02-02", start="15:00", end="16:00"),
+        status, _, _ = c.request("POST", "/eintrag/speichern", dict(d="2027-02-02", start="15:00", end="16:00"),
                                  {"Origin": "http://boese.example"})
         self.assertEqual(status, 403)
 
@@ -215,20 +215,19 @@ class Rechte(Base):
 class Zeiterfassung(Base):
     def test_T13_T15_eingabe_aenderung_historie(self):
         c, uid, d = self.client("gruen"), self.uid("gruen"), date(2027, 2, 1)
-        self.assertIn("Ende liegt vor Beginn", c.post("/eintrag/neu", d=d, start="17:00", end="16:00")[1])
+        self.assertIn("Ende liegt vor Beginn", c.post("/eintrag/speichern", d=d, start="17:00", end="16:00")[1])
         self.assertEqual(self.day("gruen", d).work, 0)
-        self.assertIn("Gespeichert", c.post("/eintrag/neu", d=d, start="15:00", end="16:00")[1])
-        self.assertIn("Überschneidung", c.post("/eintrag/neu", d=d, start="15:30", end="16:30")[1])
+        self.assertIn("Gespeichert", c.post("/eintrag/speichern", d=d, start="15:00", end="16:00")[1])
         self.assertEqual(self.day("gruen", d).work, 60)
         eid = self.sql("SELECT id FROM entries WHERE user_id=? AND day=?", uid, d.isoformat())[0]["id"]
-        c.post("/eintrag/aendern", id=eid, start="15:00", end="16:30")
+        c.post("/eintrag/speichern", d=d, start="15:00", end="16:30")                # ändern = neu speichern
         self.assertEqual(self.day("gruen", d).work, 90)
         log = self.sql("SELECT * FROM audit WHERE user_id=? AND day=? ORDER BY id DESC", uid, d.isoformat())[0]
         self.assertEqual((log["action"], log["by_id"]), ("Eintrag geändert", uid))
         self.assertIn("15:00–16:00", log["old"])
         self.assertIn("15:00–16:30", log["new"])
-        # stornieren statt löschen (F29)
-        c.post("/eintrag/storno", id=eid)
+        # alle Felder leer = stornieren statt löschen (F29)
+        c.post("/eintrag/speichern", d=d, start="", end="")
         self.assertEqual(self.day("gruen", d).work, 0)
         self.assertEqual(self.sql("SELECT cancelled FROM entries WHERE id=?", eid)[0]["cancelled"], 1)
         # Leitung und Träger sehen die Änderung im Protokoll
@@ -236,7 +235,7 @@ class Zeiterfassung(Base):
 
     def test_arbeitszeit_mit_pausen(self):
         c, uid, d = self.client("gruen"), self.uid("gruen"), "2027-02-02"
-        loc = c.post("/eintrag/neu", d=d, start="7:30", end="16:30", pause1_start="12:00", pause1_end="12:30",
+        loc = c.post("/eintrag/speichern", d=d, start="7:30", end="16:30", pause1_start="12:00", pause1_end="12:30",
                      pause2_start="10:00", pause2_end="10:15")[1]
         self.assertIn("Gespeichert", loc)
         row = self.sql("SELECT * FROM entries WHERE user_id=? AND day=? AND cancelled=0", uid, d)[0]
@@ -251,7 +250,7 @@ class Zeiterfassung(Base):
         self.assertNotIn("Zu wenig Pause", body)                            # genug Pause: keine Warnung
         self.assertIn("Pause 10:00–10:15", self.sql("SELECT new FROM audit WHERE user_id=? ORDER BY id DESC", uid)[0]["new"])
         # Pause beim Ändern entfernen: die gesetzliche Pause wird wieder abgezogen
-        c.post("/eintrag/aendern", id=row["id"], start="7:30", end="16:30")
+        c.post("/eintrag/speichern", d=d, start="7:30", end="16:30")
         day = self.day("gruen", date(2027, 2, 2))
         self.assertEqual((calc.fmt(day.work), day.pause), ("9:00", 30))
         body = c.get(f"/tag?d={d}")[2]
@@ -264,11 +263,11 @@ class Zeiterfassung(Base):
 
     def test_fremden_eintrag_nicht_aenderbar(self):
         owner, d = self.client("zweig"), "2027-02-03"
-        owner.post("/eintrag/neu", d=d, start="15:00", end="16:00")
+        owner.post("/eintrag/speichern", d=d, start="15:00", end="16:00")
         eid = self.sql("SELECT id FROM entries WHERE user_id=? AND day=?", self.uid("zweig"), d)[0]["id"]
         c = self.client("gruen")
-        self.assertEqual(c.post("/eintrag/aendern", id=eid, start="15:00", end="20:00")[0], 404)
-        self.assertEqual(c.post("/eintrag/storno", id=eid)[0], 404)
+        self.assertEqual(c.post("/eintrag/speichern", u=self.uid("zweig"), d=d, start="15:00", end="20:00")[0], 403)
+        self.assertEqual(c.post("/eintrag/speichern", u=self.uid("zweig"), d=d, start="", end="")[0], 403)
         row = self.sql("SELECT * FROM entries WHERE id=?", eid)[0]
         self.assertEqual((row["end"], row["cancelled"]), (960, 0))
 
@@ -315,23 +314,18 @@ class Zeiterfassung(Base):
         self.assertNotIn("Verfügungszeit Ist", body)
         self.assertNotIn("Kernzeiten der offenen Tage", body)
 
-    def test_abwesenheit_zeitraum(self):
-        c, uid = self.client("kurz"), self.uid("kurz")    # arbeitet Mo–Do
-        c.post("/eintrag/neu", d="2027-02-10", start="9:00", end="10:00")   # an diesem Tag steht schon etwas
-        loc = c.post("/abwesenheit/setzen", d="2027-02-01", to="2027-02-12", kind="urlaub")[1]
-        self.assertIn("7 Arbeitstag(e) eingetragen", loc)
-        self.assertIn("übersprungen", loc)
-        days_ = [r["day"] for r in self.sql("SELECT day FROM absences WHERE user_id=? AND cancelled=0 ORDER BY day", uid)
-                 if r["day"].startswith("2027-02")]
-        self.assertEqual(days_, ["2027-02-01", "2027-02-02", "2027-02-03", "2027-02-04", "2027-02-08", "2027-02-09", "2027-02-11"])
+    def test_abwesenheit_tagessoll_und_zuruecknehmen(self):
+        c, uid = self.client("kurz"), self.uid("kurz")    # arbeitet Mo–Do, dienstags nur 14–17 Uhr
+        self.assertIn("Urlaub eingetragen", c.post("/abwesenheit/tag", d="2027-02-02", urlaub="1")[1])
         self.assertEqual(calc.fmt(self.day("kurz", date(2027, 2, 2)).credit), "6:45")   # T07: Tagessoll, nicht 3:00
-        # einzelner Tag: klare Fehlermeldungen
-        self.assertIn("schon eine Abwesenheit", c.post("/abwesenheit/setzen", d="2027-02-01", kind="krank")[1])
-        self.assertIn("kein Arbeitstag", c.post("/abwesenheit/setzen", d="2027-02-05", kind="krank")[1])
-        self.assertIn("schon Zeiten", c.post("/abwesenheit/setzen", d="2027-02-10", kind="krank")[1])
-        self.assertIn("Feiertag", c.post("/abwesenheit/setzen", d="2026-12-28", kind="urlaub")[1])
+        self.assertIn("kein Arbeitstag", c.post("/abwesenheit/tag", d="2027-02-05", krank="1")[1])
+        self.assertIn("Feiertag", c.post("/abwesenheit/tag", d="2026-12-28", urlaub="1")[1])
         self.assertIn("Urlaub 2027", c.get("/monat?y=2027&m=2")[2])
-        # zurücknehmen
+        c.post("/abwesenheit/tag", d="2027-02-02")                                    # Haken weg = zurücknehmen
+        self.assertEqual(self.day("kurz", date(2027, 2, 2)).credit, 0)
+        # Abwesenheiten ohne Kästchen (z. B. Entlastungstag aus älteren Daten): Knopf „Zurücknehmen“
+        self.sql("INSERT INTO absences(user_id,day,kind) VALUES(?,'2027-02-11','entlastung')", uid)
+        self.assertIn("Zurücknehmen", c.get("/tag?d=2027-02-11")[2])
         aid = self.sql("SELECT id FROM absences WHERE user_id=? AND day='2027-02-11'", uid)[0]["id"]
         c.post("/abwesenheit/storno", id=aid)
         self.assertEqual(self.day("kurz", date(2027, 2, 11)).credit, 0)
@@ -422,8 +416,8 @@ class Verwaltung(Base):
     def test_pausenregel_45(self):
         c = self.client("leitung")
         g = self.client("gruen")
-        g.post("/eintrag/neu", d="2027-02-15", start="8:00", end="18:00")
-        g.post("/eintrag/neu", d="2027-02-16", start="8:00", end="18:00")
+        g.post("/eintrag/speichern", d="2027-02-15", start="8:00", end="18:00")
+        g.post("/eintrag/speichern", d="2027-02-16", start="8:00", end="18:00")
         self.assertEqual(self.day("gruen", date(2027, 2, 16)).pause, 30)
         self.assertIn("Gespeichert", c.post("/einstellungen/pause", **{"on": "1", "from": "2027-02-16"})[1])
         self.assertEqual(self.day("gruen", date(2027, 2, 15)).pause, 30)     # vor dem Stichtag unverändert
@@ -565,7 +559,7 @@ class Sicherheit(Base):
 
     def test_eingaben_werden_maskiert(self):
         c = self.client("gruen")
-        loc = c.post("/eintrag/neu", d="2027-02-22", start="<script>alert(1)</script>", end="16:00")[1]
+        loc = c.post("/eintrag/speichern", d="2027-02-22", start="<script>alert(1)</script>", end="16:00")[1]
         body = c.get(quote(loc.split("#")[0], safe="/?=&"))[2]
         self.assertNotIn("<script>alert(1)", body)
         self.assertIn("&lt;script&gt;", body)
@@ -630,7 +624,7 @@ class Darstellung(Base):
 
     def test_keine_fremden_ziele_oder_werte(self):
         c = self.client()
-        for back in ("//example.com/tag", "https://example.com/", "/eintrag/neu", "/gibtsnicht", "\\\\x"):
+        for back in ("//example.com/tag", "https://example.com/", "/eintrag/speichern", "/gibtsnicht", "\\\\x"):
             self.assertEqual(c.post("/darstellung", theme="dunkel", back=back)[1], "/", back)
         c.post("/darstellung", theme="<b>", back="/login")
         self.assertEqual(c.set_cookie, "theme=; Max-Age=0; Path=/")
@@ -695,6 +689,11 @@ if __name__ == "__main__":
 
 
 class Seitenleiste(Base):
+    def legacy_entries(self, user, d, *blocks):
+        """Tage aus älteren Versionen konnten mehrere Einträge haben – direkt in die Datenbank schreiben."""
+        for s, e in blocks:
+            self.sql("INSERT INTO entries(user_id,day,start,end,kind) VALUES(?,?,?,?,'arbeit')", self.uid(user), d, s, e)
+
     """Tagesseite: rechts der letzte offene oder fehlerhafte Tag, darunter die letzten 7 Tage (ersetzt den gelben Hinweis)."""
 
     def last_workday(self, user):
@@ -709,7 +708,7 @@ class Seitenleiste(Base):
         self.sql("UPDATE entries SET cancelled=1 WHERE user_id=? AND day>=?", uid, d.isoformat())
         self.sql("UPDATE absences SET cancelled=1 WHERE user_id=? AND day>=?", uid, d.isoformat())
         if self.day("gruen", date.today()).workday:                         # heute hat Vorrang -> eintragen
-            c.post("/eintrag/neu", d=date.today().isoformat(), start="8:00", end="12:00")
+            c.post("/eintrag/speichern", d=date.today().isoformat(), start="8:00", end="12:00")
         body = c.get("/tag")[2]
         side = body.split('<aside class="side noprint">')[1].split("</aside>")[0]
         self.assertIn(f"{d.day}.{d.month}.{d.year}", side.split("<hr>")[0])         # oben: der letzte offene Tag
@@ -720,7 +719,7 @@ class Seitenleiste(Base):
         self.assertIn("Heute", side)
         self.assertNotIn("ist noch nichts eingetragen", body)                       # kein gelber Hinweis mehr
         # sobald etwas eingetragen ist, ist der Tag nicht mehr offen
-        c.post("/eintrag/neu", d=d.isoformat(), start="8:00", end="14:00")
+        c.post("/eintrag/speichern", d=d.isoformat(), start="8:00", end="14:00")
         side = c.get("/tag")[2].split('<aside class="side noprint">')[1].split("<hr>")[0]
         self.assertNotIn(f"{d.day}.{d.month}.{d.year}", side)
         self.sql("UPDATE absences SET cancelled=0 WHERE user_id=?", uid)
@@ -738,14 +737,14 @@ class Seitenleiste(Base):
         3. letzter vergangener Tag."""
         c, d = self.client("zweig"), self.last_workday("zweig")
         self.sql("UPDATE entries SET cancelled=1 WHERE user_id=? AND day=?", self.uid("zweig"), d.isoformat())
-        c.post("/eintrag/neu", d=d.isoformat(), start="7:00", end="15:00")          # 8 Stunden ohne Pause
+        c.post("/eintrag/speichern", d=d.isoformat(), start="7:00", end="15:00")          # 8 Stunden ohne Pause
         today = date.today().isoformat()
         side = c.get("/tag")[2].split('<div class="side-in">')[1].split("<hr>")[0]
         heads = [h.split("</small>")[0] for h in side.split("<small>")[1:]]
         self.assertEqual(len(heads), 1)
         if self.day("zweig", date.today()).workday:
             self.assertEqual(heads[0], "Fehlt noch")
-            c.post("/eintrag/neu", d=today, start="8:00", end="12:00")
+            c.post("/eintrag/speichern", d=today, start="8:00", end="12:00")
             side = c.get("/tag")[2].split('<div class="side-in">')[1].split("<hr>")[0]
         self.assertIn("<small>Stimmt nicht</small>", side)                          # vergangener Fehler, rot
         self.assertIn(f"{d.day}.{d.month}.{d.year}", side)
@@ -783,8 +782,7 @@ class Seitenleiste(Base):
         self.assertEqual(q(), [])
         self.assertEqual(log()[-1], "Eintrag storniert")
         # alte Tage mit mehreren Einträgen werden beim Speichern zu einem zusammengefasst
-        c.post("/eintrag/neu", d=d, start="7:00", end="11:00")
-        c.post("/eintrag/neu", d=d, start="12:00", end="15:00")
+        self.legacy_entries("gruen", d, (420, 660), (720, 900))                        # alter Stand: zwei Einträge
         form = c.get(f"/tag?d={d}")[2].split('<form id="form"')[1]
         self.assertIn('name="start" value="07:00"', form)
         self.assertIn('name="pause1_start" value="11:00"', form)
@@ -794,8 +792,7 @@ class Seitenleiste(Base):
 
     def test_woche_und_monat_wie_heute(self):
         c, d = self.client("gruen"), "2027-02-03"
-        c.post("/eintrag/neu", d=d, start="7:00", end="11:00")
-        c.post("/eintrag/neu", d=d, start="12:00", end="15:00")
+        self.legacy_entries("gruen", d, (420, 660), (720, 900))                        # alter Stand: zwei Einträge
         for path in (f"/woche?d={d}", f"/monat?d={d}"):
             body = c.get(path)[2]
             self.assertIn('<aside class="side noprint">', body, path)                  # Seitenleiste wie auf Heute
@@ -824,7 +821,7 @@ class Seitenleiste(Base):
 
     def test_keine_gruene_meldung(self):
         c = self.client("gruen")
-        loc = c.post("/eintrag/neu", d="2027-02-01", start="15:00", end="16:00")[1]
+        loc = c.post("/eintrag/speichern", d="2027-02-01", start="15:00", end="16:00")[1]
         self.assertIn("msg=", loc)
         self.assertNotIn('class="msg"', c.get(loc)[2])
-        self.assertIn("err=", c.post("/eintrag/neu", d="2027-02-01", start="16", end="15")[1])   # Fehler bleiben
+        self.assertIn("err=", c.post("/eintrag/speichern", d="2027-02-01", start="16", end="15")[1])   # Fehler bleiben

@@ -128,7 +128,7 @@ class Austritt(Base):
     def test_deaktivieren_und_wieder_aktivieren(self):
         lead, c, uid, today = self.client("leitung"), self.client("blau"), self.uid("blau"), date.today()
         later = today + timedelta(days=7 - today.weekday())             # nächster Montag
-        self.assertIn("Gespeichert", c.post("/eintrag/neu", d=later, kind="mehr", start="15:00", end="16:00")[1])
+        self.assertIn("Gespeichert", c.post("/eintrag/speichern", d=later, start="15:00", end="16:00")[1])
         form = dict(BLAU, id=uid)
         # Haken „Aktiv“ entfernt, obwohl später noch Zeiten stehen: gleiche Prüfung wie bei einem eingetragenen Enddatum
         status, _, body = lead.post("/mitarbeitende/speichern", **dict(form, active=""))
@@ -168,7 +168,7 @@ class Austritt(Base):
 class Formulare(Base):
     def test_zeitformular_behaelt_eingaben(self):
         c, d = self.client("gruen"), "2027-04-12"
-        status, loc, _ = c.post("/eintrag/neu", d=d, start="15:00", end="14:00", pause1_start="14:30", pause1_end="14:45")
+        status, loc, _ = c.post("/eintrag/speichern", d=d, start="15:00", end="14:00", pause1_start="14:30", pause1_end="14:45")
         self.assertEqual(status, 303)
         self.assertTrue(loc.endswith("#form"), loc)
         for part in ("r=1", "von=15:00", "bis=14:00", "pz=14:30-14:45", "bad=end", "&sig="):
@@ -183,19 +183,16 @@ class Formulare(Base):
         self.assertIn('class="bad"', form.split('name="end"')[1][:300])
         self.assertEqual(self.sql("SELECT COUNT(*) n FROM entries WHERE day=?", d)[0]["n"], 0)
         # Pause außerhalb von Beginn und Ende: nur die Pause wird markiert
-        loc = c.post("/eintrag/neu", d=d, start="8:00", end="12:00", pause3_start="12:30", pause3_end="13:00")[1]
+        loc = c.post("/eintrag/speichern", d=d, start="8:00", end="12:00", pause3_start="12:30", pause3_end="13:00")[1]
         self.assertIn("bad=pause1_start,pause1_end", loc)                      # Zeilen werden neu durchgezählt
         # Pause nur halb ausgefüllt
-        loc = c.post("/eintrag/neu", d=d, start="8:00", end="12:00", pause1_start="10:00", pause1_end="")[1]
+        loc = c.post("/eintrag/speichern", d=d, start="8:00", end="12:00", pause1_start="10:00", pause1_end="")[1]
         self.assertIn("Beginn und Ende", unquote(loc))
         self.assertIn("bad=pause1_end", loc)
-        # Überschneidung mit einem anderen Eintrag: beide Zeitfelder markiert
-        self.assertIn("Gespeichert", c.post("/eintrag/neu", d=d, start="15:00", end="16:00")[1])
-        loc = c.post("/eintrag/neu", d=d, start="15:30", end="17:00")[1]
-        self.assertIn("bad=start,end", loc)
-        # Ändern: das Änderungsformular bleibt offen und zeigt die getippten Werte
+        # Ändern mit Tippfehler: die getippten Werte bleiben stehen, gespeichert bleibt der alte Eintrag
+        self.assertIn("Gespeichert", c.post("/eintrag/speichern", d=d, start="15:00", end="16:00")[1])
         eid = self.sql("SELECT id FROM entries WHERE day=? AND cancelled=0", d)[0]["id"]
-        loc = c.post("/eintrag/aendern", id=eid, start="abc", end="17:00")[1]
+        loc = c.post("/eintrag/speichern", d=d, start="abc", end="17:00")[1]
         self.assertIn("bad=start", loc)
         page = c.get(again(loc))[2]
         form = page.split('<form id="form"')[1].split("</form>")[0]
@@ -288,7 +285,7 @@ class Betrieb(Base):
     def test_kaputte_adressen_geben_eine_antwort(self):
         self.assertIn(" 400 ", self.raw(b"GET http://[::1/tag HTTP/1.1\r\nHost: x\r\n\r\n").split("\r\n")[0])
         c = self.client("gruen")
-        status = c.request("POST", "/eintrag/neu", dict(d="2027-02-02", kind="vz", start="15:00", end="16:00"), {"Origin": "http://["})[0]
+        status = c.request("POST", "/eintrag/speichern", dict(d="2027-02-02", start="15:00", end="16:00"), {"Origin": "http://["})[0]
         self.assertEqual(status, 403)
         self.assertEqual(c.get("/tag")[0], 200)                           # Server läuft weiter
         self.assertFalse(os.path.exists(os.path.join(self.dir, "fehler.log")))
@@ -306,7 +303,7 @@ class Betrieb(Base):
         cur.fetchone()                                                   # hält eine Lesesperre: Speichern kann nicht abschließen
         try:
             with mock.patch.object(db, "connect", impatient), mock.patch.object(sys, "stderr", io.StringIO()):
-                status, loc, body = c.post("/eintrag/neu", d="2027-06-07", kind="vz", start="15:00", end="16:00")
+                status, loc, body = c.post("/eintrag/speichern", d="2027-06-07", start="15:00", end="16:00")
         finally:
             cur.close()
             reader.close()
@@ -315,7 +312,7 @@ class Betrieb(Base):
         with open(os.path.join(self.dir, "fehler.log"), encoding="utf-8") as fh:
             self.assertIn("database is locked", fh.read())
         self.assertEqual(self.sql("SELECT COUNT(*) n FROM entries WHERE day='2027-06-07'")[0]["n"], 0)
-        self.assertIn("Gespeichert", c.post("/eintrag/neu", d="2027-06-07", kind="vz", start="15:00", end="16:00")[1])
+        self.assertIn("Gespeichert", c.post("/eintrag/speichern", d="2027-06-07", start="15:00", end="16:00")[1])
         os.remove(os.path.join(self.dir, "fehler.log"))
 
     def test_zweiter_start_auch_mit_anderer_adresse(self):

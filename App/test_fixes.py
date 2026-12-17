@@ -79,24 +79,24 @@ class Rechnen(unittest.TestCase):
 class Ablauf(Base):
     def test_abwesenheit_und_arbeitszeit_schliessen_sich_aus(self):
         c, d = self.client("gruen"), "2027-03-08"
-        self.assertIn("Urlaub eingetragen", c.post("/abwesenheit/setzen", d=d, kind="urlaub")[1])
+        self.assertIn("Urlaub eingetragen", c.post("/abwesenheit/tag", d=d, urlaub="1")[1])
         self.assertIn("Urlaub eingetragen. Bitte zuerst zurücknehmen",
-                      c.post("/eintrag/neu", d=d, start="7:30", end="13:30")[1])
+                      c.post("/eintrag/speichern", d=d, start="7:30", end="13:30")[1])
         day = self.day("gruen", date(2027, 3, 8))
         self.assertEqual((day.work, day.diff), (0, 0))
         body = c.get(f"/tag?d={d}")[2]
-        self.assertNotIn("/eintrag/neu", body)                            # kein Formular „Zeit eintragen“
+        self.assertNotIn("/eintrag/speichern", body)                            # kein Formular „Zeit eintragen“
         self.assertIn('name="urlaub" value="1" onchange="kitaAbsence(this)" checked', body)
 
     def test_vor_beginn_und_nach_ende_der_erfassung(self):
         c = self.client("gruen")                                          # Erfassung ab 1.10.2026
-        loc = c.post("/eintrag/neu", d="2026-09-30", kind="mehr", start="15:00", end="17:00")[1]
+        loc = c.post("/eintrag/speichern", d="2026-09-30", start="15:00", end="17:00")[1]
         self.assertIn("Die Erfassung beginnt erst am 01.10.2026", loc)
         self.assertEqual(self.sql("SELECT COUNT(*) n FROM entries WHERE day='2026-09-30'")[0]["n"], 0)
         body = c.get("/tag?d=2026-09-30")[2]
         self.assertIn("Die Erfassung beginnt erst", body)
-        self.assertNotIn("/eintrag/neu", body)
-        self.assertIn("beginnt erst", c.post("/abwesenheit/setzen", d="2026-09-30", kind="urlaub")[1])
+        self.assertNotIn("/eintrag/speichern", body)
+        self.assertIn("beginnt erst", c.post("/abwesenheit/tag", d="2026-09-30", urlaub="1")[1])
         # Leitung kann den Beginn nicht hinter vorhandene Einträge schieben
         lead, uid = self.client("leitung"), self.uid("blau")
         form = dict(id=uid, name="Ben Blau", username="blau", password="", role="mitarbeiter", vacation="30",
@@ -165,10 +165,10 @@ class Ablauf(Base):
             self.assertNotIn('type="time"', body, path)
             self.assertIn("24 Stunden", body, path)
         c = self.client("gruen")
-        self.assertIn("Gespeichert", c.post("/eintrag/neu", d="2027-03-10", start="16.15", end="17")[1])
+        self.assertIn("Gespeichert", c.post("/eintrag/speichern", d="2027-03-10", start="16.15", end="17")[1])
         self.assertEqual(self.day("gruen", date(2027, 3, 10)).work, 45)
-        self.assertIn("err=", c.post("/eintrag/neu", d="2027-03-10", start="4 PM", end="5 PM")[1])
-        self.assertIn("err=", c.post("/eintrag/neu", d="2027-03-11", start="8", end="12", pause1_start="10 AM", pause1_end="10.30")[1])
+        self.assertIn("err=", c.post("/eintrag/speichern", d="2027-03-10", start="4 PM", end="5 PM")[1])
+        self.assertIn("err=", c.post("/eintrag/speichern", d="2027-03-11", start="8", end="12", pause1_start="10 AM", pause1_end="10.30")[1])
 
     def test_stichtag_verschieben(self):
         lead, uid = self.client("leitung"), self.uid("zweig")
@@ -218,7 +218,7 @@ class Ablauf(Base):
 
     def test_meldungen_und_texte(self):
         c = self.client("blau")
-        self.assertIn("kein Arbeitstag", c.post("/abwesenheit/setzen", d="2027-03-13", to="2027-03-14", kind="urlaub")[1])
+        self.assertIn("kein Arbeitstag", c.post("/abwesenheit/tag", d="2027-03-13", urlaub="1")[1])
         status, loc, _ = c.post("/passwort", old=PW, new="blau-neu-12", new2="blau-neu-12")
         self.assertTrue(loc.startswith("/einstellungen?msg="))
         self.assertNotIn("Das Passwort wurde geändert", c.get(again(loc))[2])        # grüne Erfolgsmeldungen gibt es nicht mehr
@@ -234,8 +234,7 @@ class Ablauf(Base):
     def test_pausentext_bei_45_minuten_regel(self):
         lead, c = self.client("leitung"), self.client("gruen")
         lead.post("/einstellungen/pause", **{"on": "1", "from": "2027-04-01"})
-        c.post("/eintrag/neu", d="2027-04-05", start="8:00", end="12:30")
-        c.post("/eintrag/neu", d="2027-04-05", start="13:00", end="18:30")
+        c.post("/eintrag/speichern", d="2027-04-05", start="8:00", end="18:30", pause1_start="12:30", pause1_end="13:00")
         body = c.get("/tag?d=2027-04-05")[2]
         warn = body.split('<div class="side-in">')[1].split("</div>")[0]        # Warnung ganz oben in der Seitenleiste
         self.assertIn("Stimmt nicht", warn)
@@ -251,8 +250,8 @@ class Schutz(Base):
         for path in ("/monat?y=9999&m=12", "/monat?y=1&m=1", "/monat?y=2026&m=13", "/monat?y=99999999999999999999&m=1",
                      "/tag?d=9999-12-31", "/tag?d=0001-01-01", "/woche?d=9999-12-31", "/tag?d=2026-02-30"):
             self.assertEqual(c.get(path)[0], 404, path)
-        self.assertEqual(c.post("/eintrag/neu", d="9999-12-31", kind="vz", start="15:00", end="16:00")[0], 404)
-        self.assertIn("err=", c.post("/abwesenheit/setzen", d="2027-03-01", to="9999-12-31", kind="urlaub")[1])
+        self.assertEqual(c.post("/eintrag/speichern", d="9999-12-31", start="15:00", end="16:00")[0], 404)
+        self.assertEqual(c.post("/abwesenheit/tag", d="9999-12-31", urlaub="1")[0], 404)
         self.assertEqual(c.get("/tag?u=abc")[0], 403)                     # fremde Konten: gar nicht erst auswerten
         lead = self.client("leitung")
         for path in ("/tag?u=abc", "/tag?u=999999", "/monat?u=1e5", "/woche?u=-1"):
@@ -329,8 +328,8 @@ class Schutz(Base):
         def send(c, path, form):
             results.append(c.post(path, **form)[1])
 
-        jobs_ = [(c, "/eintrag/neu", dict(d="2027-05-03", kind="mehr", start="15:00", end="17:00")) for c in clients for _ in range(5)]
-        jobs_ += [(c, "/abwesenheit/setzen", dict(d="2027-05-04", kind="urlaub")) for c in clients for _ in range(5)]
+        jobs_ = [(c, "/eintrag/speichern", dict(d="2027-05-03", start="15:00", end="17:00")) for c in clients for _ in range(5)]
+        jobs_ += [(c, "/abwesenheit/tag", dict(d="2027-05-04", urlaub="1")) for c in clients for _ in range(5)]
         threads = [threading.Thread(target=send, args=j) for j in jobs_]
         for t in threads:
             t.start()
@@ -339,7 +338,8 @@ class Schutz(Base):
         uid = self.uid("blau")
         self.assertEqual(self.sql("SELECT COUNT(*) n FROM entries WHERE user_id=? AND day='2027-05-03' AND cancelled=0", uid)[0]["n"], 1)
         self.assertEqual(self.sql("SELECT COUNT(*) n FROM absences WHERE user_id=? AND day='2027-05-04' AND cancelled=0", uid)[0]["n"], 1)
-        self.assertEqual(len([r for r in results if "Gespeichert" in r or "Urlaub eingetragen" in r]), 2)
+        log = self.sql("SELECT action FROM audit WHERE user_id=? AND day IN ('2027-05-03','2027-05-04')", uid)
+        self.assertEqual(sorted(r["action"] for r in log), ["Abwesenheit neu", "Eintrag neu"])   # je genau einmal
         self.assertEqual(len(results), 30)
 
     def test_protokoll_blaettern(self):
@@ -363,10 +363,10 @@ class Schutz(Base):
 
     def test_csv_export(self):
         c, lead = self.client("gruen"), self.client("leitung")
-        c.post("/eintrag/neu", d="2027-06-01", start="15:00", end="16:00")
-        c.post("/eintrag/neu", d="2027-06-01", start="7:00", end="13:30", pause1_start="10:00", pause1_end="10:30")
-        c.post("/eintrag/neu", d="2027-06-01", start="10:00", end="10:00")                    # ungültig, wird nicht gespeichert
-        c.post("/eintrag/neu", d="2027-06-01", start="18:00", end="19:00")
+        c.post("/eintrag/speichern", d="2027-06-01", start="7:00", end="13:30", pause1_start="10:00", pause1_end="10:30")
+        c.post("/eintrag/speichern", d="2027-06-01", start="10:00", end="10:00")                    # ungültig, wird nicht gespeichert
+        for s, e in ((18 * 60, 19 * 60), (15 * 60, 16 * 60)):            # ältere Versionen: mehrere Einträge pro Tag
+            self.sql("INSERT INTO entries(user_id,day,start,end,kind) VALUES(?,'2027-06-01',?,?,'arbeit')", self.uid("gruen"), s, e)
         self.sql("UPDATE users SET name='=HYPERLINK(\"x\")' WHERE username='gruen'")
         text = lead.get("/export/zeiten.csv")[2]
         self.sql("UPDATE users SET name='Gabi Grün' WHERE username='gruen'")
