@@ -343,15 +343,11 @@ def times_text(day):
 def login_form(ctx):
     if ctx.user:
         raise Redirect("/")
-    demo = ""
-    if db.get_setting(ctx.con, "demo") == "1":
-        demo = """<p class="muted">Prototyp mit erfundenen Beispieldaten. Benutzer: <b>leitung</b>, <b>gruen</b>, <b>zweig</b>,
-<b>kurz</b>, <b>blau</b>, <b>traeger</b> – Passwort jeweils <b>kita1234</b></p>"""
     return page(ctx, "Anmelden", f"""<div class="card" style="max-width:420px;margin:2rem auto">
 <h1>Anmelden</h1><form method="post" action="/login">
 <label>Benutzername <input name="username" autofocus autocomplete="username"></label>
 <label>Passwort <input name="password" type="password" autocomplete="current-password"></label>
-<button class="primary" style="width:100%">Anmelden</button></form>{demo}</div>""")
+<button class="primary" style="width:100%">Anmelden</button></form></div>""")
 
 
 def login(ctx):
@@ -438,7 +434,6 @@ def password_save(ctx):
     ctx.con.execute("UPDATE users SET pw=? WHERE id=?", (db.hash_pw(f["new"]), u["id"]))
     ctx.con.execute("DELETE FROM sessions WHERE user_id=? AND token!=?", (u["id"], ctx.token))
     db.clear_fails(ctx.con, key)
-    db.set_setting(ctx.con, "demo", "0")      # ab jetzt stimmt der Hinweis auf die Beispielkonten nicht mehr
     db.log(ctx.con, u["id"], u["id"], None, "Passwort geändert")
     raise Redirect(url("/einstellungen", msg="Das Passwort wurde geändert"))
 
@@ -1395,7 +1390,6 @@ def person_store(ctx, old, p_old):
                 con.execute("DELETE FROM sessions WHERE user_id=? AND token!=?", (uid, ctx.token))
                 for key in ("u:" + old["username"], "u:" + username, f"pw:{uid}"):
                     db.clear_fails(con, key)       # eine Anmeldesperre soll das neue Passwort nicht aufhalten
-                db.set_setting(con, "demo", "0")
                 db.log(con, ctx.user["id"], uid, None, "Passwort neu gesetzt")
             if not active:
                 con.execute("DELETE FROM sessions WHERE user_id=?", (uid,))
@@ -1684,12 +1678,7 @@ eine E-Mail – wenn bei der Person eine E-Mail-Adresse hinterlegt ist (Seite �
 <label>Adresse der App (für den Link in der E-Mail) <input name="url" value="{E(mv["url"])}" placeholder="https://kita-pc:8080"{mark("url")}></label></div>
 <div class="row" style="margin-top:.7rem"><button class="primary">Speichern</button>
 <button formaction="/einstellungen/mailtest">Speichern und Test-E-Mail an mich</button>
-<button formaction="/einstellungen/mailjetzt">Speichern und Erinnerungen jetzt verschicken</button></div></form>
-
-<form method="post" action="/einstellungen/hinweis" class="card"><h2>Anmeldeseite</h2>
-<label class="check"><input type="checkbox" name="demo" value="1" {"checked" if g("demo") == "1" else ""}> Hinweis auf die Beispielkonten und ihr Passwort anzeigen (nur zum Ausprobieren)</label>
-<p class="muted">Schaltet sich von selbst aus, sobald jemand ein Passwort ändert.</p>
-<button class="primary">Speichern</button></form>"""
+<button formaction="/einstellungen/mailjetzt">Speichern und Erinnerungen jetzt verschicken</button></div></form>"""
     flash = ("err", err + " – bitte das markierte Feld prüfen. Die E-Mail-Einstellungen wurden noch nicht gespeichert.") if err else None
     return page(ctx, "Einstellungen", body + "</div>", "/einstellungen", flash=flash)
 
@@ -1707,12 +1696,6 @@ def settings_pause(ctx):
         db.set_setting(ctx.con, "pause45_from", new)
         text = lambda v: f"45 Minuten bei mehr als 9:00 Stunden, ab {date.fromisoformat(v).strftime('%d.%m.%Y')}" if v else "nur 30-Minuten-Regel"
         db.log(ctx.con, ctx.user["id"], None, None, "Pausenregel geändert", text(old), text(new))
-    raise Redirect(url("/einstellungen", msg="Gespeichert"))
-
-
-def settings_hint(ctx):
-    ctx.need("leitung")
-    db.set_setting(ctx.con, "demo", "1" if ctx.form.get("demo") else "0")
     raise Redirect(url("/einstellungen", msg="Gespeichert"))
 
 
@@ -1859,7 +1842,7 @@ ROUTES = {
     ("GET", "/einstellungen"): view_settings, ("POST", "/einstellungen/pause"): settings_pause,
     ("POST", "/einstellungen/sicherung"): settings_backup_save, ("POST", "/einstellungen/sichern"): settings_backup_now,
     ("POST", "/einstellungen/mail"): settings_mail_save, ("POST", "/einstellungen/mailtest"): settings_mail_test,
-    ("POST", "/einstellungen/mailjetzt"): settings_mail_now, ("POST", "/einstellungen/hinweis"): settings_hint,
+    ("POST", "/einstellungen/mailjetzt"): settings_mail_now,
 }
 PUBLIC = {"/login", "/darstellung"}
 TRAEGER_POST = {"/logout", "/passwort", "/darstellung"}   # Träger: sonst nur lesend (F03)

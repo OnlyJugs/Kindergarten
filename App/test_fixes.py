@@ -228,9 +228,7 @@ class Ablauf(Base):
         self.assertNotIn("Mein Saldo", body)
         self.assertNotIn("Das muss ich noch machen", body)
         self.assertIn("Mein Saldo", lead.get("/tag")[2])
-        lead.post("/einstellungen/hinweis", demo="1")
-        self.assertIn("kita1234", Client(self.port).get("/login")[2])
-        lead.post("/einstellungen/hinweis")
+        self.assertEqual(lead.post("/einstellungen/hinweis", demo="1")[0], 404)       # Hinweis gibt es nicht mehr
         self.assertNotIn("kita1234", Client(self.port).get("/login")[2])
 
     def test_pausentext_bei_45_minuten_regel(self):

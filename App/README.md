@@ -24,10 +24,7 @@ Beim ersten Start wird `kita.db` mit erfundenen Beispieldaten angelegt:
 | blau | Mitarbeitende | Saldo über +40:00 (Markierung) |
 | traeger | Träger | nur lesend |
 
-Passwort für alle Beispielkonten: `kita1234`. Solange die Beispieldaten aktiv sind, steht dieser Hinweis auch auf der Anmeldeseite.
-
-Der Hinweis auf der Anmeldeseite verschwindet, sobald jemand ein Passwort ändert; er lässt sich auch unter
-*Einstellungen → Anmeldeseite* aus- und einschalten.
+Passwort für alle Beispielkonten: `kita1234` (steht nur hier, nicht auf der Anmeldeseite).
 
 ### Vor dem echten Einsatz: mit einer leeren Datenbank beginnen
 
